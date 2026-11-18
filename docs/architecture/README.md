@@ -53,6 +53,24 @@ What this means in practice:
   `icon-small.svg`, the simplified drawing used at 16 and 32 px). The outputs are
   committed; `main.rs::icon` embeds `icon-256.png` as the window / Dock icon.
 
+## Packaging (macOS)
+
+- `scripts/bundle-macos.sh [--universal] [--dmg]` builds `target/bundle/Bass Gym.app`
+  (and `Bass-Gym-<version>.dmg`); `scripts/install-macos.sh [--no-build]` copies it
+  into `~/Applications`.
+- Bundle layout: `Contents/MacOS/bass-gym`, `Contents/Resources/AppIcon.icns`,
+  `Contents/Resources/soundfonts/*.sf2` (found by `soundfonts.rs::dirs` through
+  `../Resources/soundfonts`), and `Info.plist` from `packaging/macos/Info.plist` with
+  the workspace version filled in. Fonts and layout XML are compiled in, so the
+  SoundFonts are the only runtime files.
+- `NSMicrophoneUsageDescription` must stay in the plist: without it macOS refuses the
+  input stream of a bundled app.
+- Signed ad hoc unless `CODESIGN_IDENTITY` is set (then hardened runtime plus
+  `packaging/macos/entitlements.plist`, which grants audio input). An ad-hoc signature
+  changes with every build, so macOS may ask for the microphone again after a reinstall.
+- Only the display name is "Bass Gym": the binary, the eframe app id and the config
+  dir (`ProjectDirs` "bass-gym") keep the old name, so settings carry over.
+
 ## Debug environment variables
 
 Handled in `bass-gym/src/app/` (`mod.rs`, `screenshot.rs`) and `main.rs`:

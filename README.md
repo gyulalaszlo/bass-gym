@@ -7,6 +7,15 @@ cargo run -p bass-gym --release     # app
 cargo test --workspace              # unit + offline end-to-end tests
 ```
 
+## Install (macOS)
+
+```
+scripts/install-macos.sh            # builds Bass Gym.app and copies it into ~/Applications
+scripts/bundle-macos.sh --dmg       # just the bundle (target/bundle/), plus a disk image
+```
+
+`--universal` builds for both Apple silicon and Intel (`rustup target add x86_64-apple-darwin` first). The bundle includes the e-piano SoundFonts (built on the way if they're missing) and asks for microphone access on first launch. It's signed ad hoc, so on another Mac open it the first time with right-click → Open (or `xattr -dr com.apple.quarantine "Bass Gym.app"`); set `CODESIGN_IDENTITY` to sign it properly.
+
 Settings, presets, session state and the window geometry (`window.ron`) are stored in the platform config dir (macOS: `~/Library/Application Support/bass-gym`).
 
 ## Crates

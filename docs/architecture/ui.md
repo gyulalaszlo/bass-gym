@@ -36,8 +36,17 @@ pub struct ExerciseCtx<'a> {
     pub settings: &'a mut SettingsStore,
     pub scoring: &'a ScoringThresholds,
     pub data_dir: Option<&'a Path>,
+    pub demo_time: Option<f64>,   // BASS_GYM_DEMO only
 }
 ```
+
+- Demo (`BASS_GYM_DEMO`): the shell calls `ExerciseType::debug_demo` once, which keeps
+  a `fake_session::Demo` (the fake session as a stepping `Player`) on the exercise and
+  sends `Started(SessionId::UNUSED)`. Each frame the exercise's `demo()` (in `mod.rs`,
+  after `sync`) advances it to `demo_time` and overwrites `Frame.running`, `clock_now`
+  and `levels`, so the live grid plays with no engine session and no sound. When it
+  ends, it sends the usual `FakeSession` message. `demo_time` is wall time, or one step
+  per saved frame while `BASS_GYM_RECORD` runs.
 
 - Each `ExerciseType` (`bg-ui/src/exercise.rs`) owns an `Arc<Mutex<TimingShared>>`. The
   worker writes it and the UI locks it per frame.

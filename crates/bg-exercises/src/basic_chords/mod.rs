@@ -28,7 +28,7 @@ mod view;
 use std::sync::Arc;
 
 use anyhow::Result;
-use bg_audio::AudioEngine;
+use bg_audio::{AudioEngine, SessionId};
 use bg_core::preset::{PresetError, PresetSchema};
 use bg_ui::kit::{self, Emit, ThemeCache};
 use bg_ui::widgets::toolbar::Toolbar;
@@ -46,7 +46,7 @@ use msg::Msg;
 use prefs::BasicChordsPage;
 use theme::Theme;
 
-use crate::fake_session;
+use crate::fake_session::{self, Demo};
 use crate::timing_session::lock;
 
 /// The exercise's id, kept from the "Chord interaction" preview so its presets still
@@ -57,6 +57,9 @@ const ID: &str = "diatonic_chords";
 pub struct BasicChords {
     model: Model,
     theme: ThemeCache<Theme>,
+    /// `BASS_GYM_DEMO`: the made-up session playing in place of the engine's, and the
+    /// progression seed it started with.
+    demo: Option<(Demo, u64)>,
 }
 
 /// The program: [`update`](update::update) and [`effects::run`] for [`kit::dispatch`].
@@ -98,6 +101,32 @@ impl BasicChords {
         let mut fx = Emit::new();
         update::update(&mut self.model, msg, &mut fx);
         debug_assert!(fx.is_empty(), "an effect with no engine to run it");
+    }
+
+    /// While a demo plays, its reading replaces the engine's in this frame's
+    /// [`Msg::Frame`]; once it has ended, its recording opens like a fake session's.
+    fn demo(&mut self, ctx: &ExerciseCtx, msgs: &mut Vec<Msg>) {
+        let (Some((demo, _)), Some(t)) = (self.demo.as_mut(), ctx.demo_time) else {
+            return;
+        };
+        let Some(Msg::Frame(f)) = msgs.first_mut() else {
+            return;
+        };
+        let d = demo.advance(t, 1.0, f.view.zoom_factor());
+        f.running = d.running;
+        f.clock_running = true;
+        f.clock_now = d.now;
+        f.levels = d.levels;
+        if !d.running
+            && let Some((demo, seed)) = self.demo.take()
+        {
+            msgs.push(Msg::FakeSession {
+                recording: Arc::new(demo.finish()),
+                open_results: fake_session::demo_opens_results(),
+                open_stats: false,
+                seed,
+            });
+        }
     }
 }
 
@@ -201,7 +230,8 @@ impl ExerciseType for BasicChords {
     /// The shell calls this first each frame, so it also runs `sync`.
     fn toolbar(&mut self, tb: &mut Toolbar, ctx: &mut ExerciseCtx) {
         let ui = tb.ui().ctx().clone();
-        let msgs = sync::sync(&self.model, ctx);
+        let mut msgs = sync::sync(&self.model, ctx);
+        self.demo(ctx, &mut msgs);
         self.dispatch(ctx.engine, Some(&ui), msgs);
         let review = sync::review(&self.model, ctx);
         self.dispatch(ctx.engine, Some(&ui), review);
@@ -259,5 +289,28 @@ impl ExerciseType for BasicChords {
                 seed: start.seed,
             }],
         );
+    }
+
+    fn debug_demo(&mut self, ctx: &mut ExerciseCtx) {
+        let msgs = sync::sync(&self.model, ctx);
+        self.dispatch(ctx.engine, None, msgs);
+        let cfg = fake_session::config(&self.model.data.session);
+        self.update_only(Msg::Session(Box::new(cfg)));
+        match update::start(&self.model) {
+            Ok(start) => {
+                let demo = Demo::start(
+                    effects::session(&start),
+                    self.model.timing.clone(),
+                    start.a4,
+                );
+                self.demo = Some((demo, start.seed));
+                // Shows the session rather than the preview; the engine records nothing.
+                self.update_only(Msg::Started {
+                    id: SessionId::UNUSED,
+                    seed: start.seed,
+                });
+            }
+            Err(e) => self.model.error = Some(format!("Can't start: {e}")),
+        }
     }
 }

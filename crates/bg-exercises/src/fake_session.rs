@@ -10,7 +10,9 @@ use bg_core::music::midi_to_freq;
 use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
 use bg_dsp::{LevelBinner, attack_level_db, levels::ATTACK_MS};
 
-use crate::timing_session::{SharedTiming, lock};
+use bg_ui::views::beatgrid;
+
+use crate::timing_session::{SharedTiming, TimingSession, lock};
 
 const SR: f32 = 48_000.0;
 const STEP: f64 = 0.01;
@@ -64,45 +66,116 @@ fn pluck(audio: &mut Vec<f32>, start: f64, seconds: f64, freq: f32, gain: f32) -
 
 /// The level bins of `audio`, which starts at transport time 0.
 fn levels(audio: &[f32]) -> LevelTrack {
-    let mut bins = Vec::new();
-    LevelBinner::new(SR).process(audio, &mut bins);
+    let mut binner = LevelBinner::new(SR);
     let mut track = LevelTrack::default();
+    bin_into(&mut binner, audio, &mut track);
+    track
+}
+
+/// Feeds `audio` (the samples after those already fed) to `binner`, adding its bins.
+fn bin_into(binner: &mut LevelBinner, audio: &[f32], track: &mut LevelTrack) {
+    let mut bins = Vec::new();
+    binner.process(audio, &mut bins);
     for bin in bins {
         track.push(TimedBin {
             time: bin.start as f64 / SR as f64,
             bin,
         });
     }
-    track
 }
 
 /// Plays the session to its end and returns the recording.
 pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Recording {
-    let mut sounds = Vec::new();
-    let mut audio = Vec::new();
-    let mut now = 0.0;
-    logic.start(&mut SessionIo::offline_logged(now, 0.0, &mut sounds));
-    let mut next = 0;
-    let mut sounding: Option<(f64, f32)> = None;
-    while logic.tick(&mut SessionIo::offline_logged(now, 0.0, &mut sounds)) == SessionState::Running
-        && now < 120.0
-    {
-        if let Some((end, freq)) = sounding
+    let mut player = Player::start(logic, a4);
+    player.advance_to(logic, shared, f64::INFINITY);
+    player.finish(logic)
+}
+
+/// The made-up player, a step at a time: [`run`] in pieces, for the demo that plays
+/// the session in real time (`BASS_GYM_DEMO`).
+pub struct Player {
+    a4: f32,
+    now: f64,
+    next: usize,
+    sounding: Option<(f64, f32)>,
+    running: bool,
+    audio: Vec<f32>,
+    sounds: Vec<bg_audio::LoggedSound>,
+    /// The level bins of `audio` up to `binned` samples.
+    binner: LevelBinner,
+    binned: usize,
+    track: LevelTrack,
+}
+
+impl Player {
+    pub fn start(logic: &mut dyn SessionLogic, a4: f32) -> Self {
+        let mut sounds = Vec::new();
+        logic.start(&mut SessionIo::offline_logged(0.0, 0.0, &mut sounds));
+        Self {
+            a4,
+            now: 0.0,
+            next: 0,
+            sounding: None,
+            running: true,
+            audio: Vec::new(),
+            sounds,
+            binner: LevelBinner::new(SR),
+            binned: 0,
+            track: LevelTrack::default(),
+        }
+    }
+
+    /// Transport time, in seconds.
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// Whether the session still runs (it stops itself, or after two minutes).
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// Plays until transport time `until` or the end of the session.
+    pub fn advance_to(&mut self, logic: &mut dyn SessionLogic, shared: &SharedTiming, until: f64) {
+        while self.running && self.now < until {
+            self.step(logic, shared);
+        }
+    }
+
+    fn step(&mut self, logic: &mut dyn SessionLogic, shared: &SharedTiming) {
+        let Self {
+            a4,
+            now,
+            next,
+            sounding,
+            running,
+            audio,
+            sounds,
+            ..
+        } = self;
+        let (now, a4) = (*now, *a4);
+        if logic.tick(&mut SessionIo::offline_logged(now, 0.0, sounds)) != SessionState::Running
+            || now >= 120.0
+        {
+            *running = false;
+            return;
+        }
+        if let Some((end, freq)) = *sounding
             && now >= end
         {
             logic.note_off(end, -12.0, Some(freq));
-            sounding = None;
+            *sounding = None;
         }
         let target = lock(shared)
             .matcher
             .expected
-            .get(next)
+            .get(*next)
             .map(|e| (e.time, e.len));
         if let Some((time, len)) = target {
-            let at = time + ERRORS[next % ERRORS.len()];
+            let at = time + ERRORS[*next % ERRORS.len()];
             if now >= at {
-                let n = next;
-                next += 1;
+                let n = *next;
+                *next += 1;
                 // Some bars get eighths, whatever the groove asks for.
                 let eighths = (4..8).contains(&(n % 12));
                 if n % 11 != 7 {
@@ -111,12 +184,12 @@ pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Reco
                     logic.note_on(at, -12.0);
                     logic.note_pitch(at, freq);
                     let gain = GAINS[n % GAINS.len()];
-                    let level = pluck(&mut audio, at, held + 0.03, freq, gain);
+                    let level = pluck(audio, at, held + 0.03, freq, gain);
                     logic.note_level(at, level);
                     if eighths {
                         logic.note_off(at + held, -12.0, Some(freq));
                     } else {
-                        sounding = Some((at + held, freq));
+                        *sounding = Some((at + held, freq));
                     }
                 }
                 if eighths {
@@ -125,24 +198,122 @@ pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Reco
                     logic.note_on(at, -12.0);
                     logic.note_pitch(at, freq);
                     let gain = GAINS[(n + 3) % GAINS.len()] * 0.8;
-                    let level = pluck(&mut audio, at, held + 0.03, freq, gain);
+                    let level = pluck(audio, at, held + 0.03, freq, gain);
                     logic.note_level(at, level);
                     logic.note_off(at + held, -12.0, Some(freq));
                 }
             }
         }
-        now += STEP;
+        self.now += STEP;
     }
-    logic.stop(&mut SessionIo::offline_logged(now, 0.0, &mut sounds));
 
-    let mut recorder = Recorder::new(usize::MAX);
-    audio.resize((now * SR as f64) as usize, 0.0);
-    for (i, chunk) in audio.chunks(512).enumerate() {
-        let time = i as f64 * 512.0 / SR as f64;
-        recorder.feed(chunk, SR, 0, Some(time));
+    /// The input's level bins in `from..to`, as far as the player has got. Plucks only
+    /// ever add sound from their onset on, so the audio before `now` is final.
+    pub fn levels(&mut self, from: f64, to: f64) -> Vec<TimedBin> {
+        let done = ((self.now * SR as f64) as usize).min(self.audio.len());
+        if done > self.binned {
+            let audio = &self.audio[self.binned..done];
+            bin_into(&mut self.binner, audio, &mut self.track);
+            self.binned = done;
+        }
+        self.track.slice(from, to).to_vec()
     }
-    recorder.sounds_mut().extend(sounds);
-    let mut rec = recorder.finish(now, 0.0);
-    rec.levels = levels(&audio);
-    rec
+
+    /// Stops the session and returns its recording.
+    pub fn finish(mut self, logic: &mut dyn SessionLogic) -> Recording {
+        let now = self.now;
+        logic.stop(&mut SessionIo::offline_logged(now, 0.0, &mut self.sounds));
+        let mut audio = self.audio;
+        let mut recorder = Recorder::new(usize::MAX);
+        audio.resize((now * SR as f64) as usize, 0.0);
+        for (i, chunk) in audio.chunks(512).enumerate() {
+            let time = i as f64 * 512.0 / SR as f64;
+            recorder.feed(chunk, SR, 0, Some(time));
+        }
+        recorder.sounds_mut().extend(self.sounds);
+        let mut rec = recorder.finish(now, 0.0);
+        rec.levels = levels(&audio);
+        rec
+    }
+}
+
+/// `BASS_GYM_DEMO=results` opens the results once the demo has played.
+pub fn demo_opens_results() -> bool {
+    std::env::var("BASS_GYM_DEMO").as_deref() == Ok("results")
+}
+
+/// What the exercise's `sync` reads from a running demo instead of the engine.
+pub struct DemoFrame {
+    pub now: f64,
+    pub running: bool,
+    /// The input's level bins behind `now`, over the beat grid's span.
+    pub levels: Vec<TimedBin>,
+}
+
+/// The made-up session played in real time, silently: the shell's demo clock drives
+/// it (`ExerciseCtx::demo_time`), so the beat grid fills in as if someone played.
+pub struct Demo {
+    logic: TimingSession,
+    shared: SharedTiming,
+    player: Player,
+}
+
+impl Demo {
+    pub fn start(mut logic: TimingSession, shared: SharedTiming, a4: f32) -> Self {
+        let player = Player::start(&mut logic, a4);
+        Self {
+            logic,
+            shared,
+            player,
+        }
+    }
+
+    /// Plays to transport time `t`; `behind` and `zoom` are the beat grid's.
+    pub fn advance(&mut self, t: f64, behind: f64, zoom: f64) -> DemoFrame {
+        self.player.advance_to(&mut self.logic, &self.shared, t);
+        let now = self.player.now();
+        let (t0, _) = beatgrid::span(&lock(&self.shared).bars, now, behind, 0.0, zoom);
+        DemoFrame {
+            now,
+            running: self.player.running(),
+            levels: self.player.levels(t0, now + 0.05),
+        }
+    }
+
+    /// Ends the session and returns its recording.
+    pub fn finish(mut self) -> Recording {
+        self.player.finish(&mut self.logic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bg_core::ScoringThresholds;
+    use std::sync::{Arc, Mutex};
+
+    /// Played in small steps, the demo scores what the offline run does.
+    #[test]
+    fn stepped_matches_run() {
+        let cfg = config(&SessionConfig::default());
+        let session = |shared: &SharedTiming| {
+            TimingSession::new(cfg.clone(), ScoringThresholds::default(), shared.clone())
+        };
+        let whole: SharedTiming = Arc::new(Mutex::new(Default::default()));
+        let rec = run(&mut session(&whole), &whole, 440.0);
+
+        let stepped: SharedTiming = Arc::new(Mutex::new(Default::default()));
+        let mut demo = Demo::start(session(&stepped), stepped.clone(), 440.0);
+        let mut t = 0.0;
+        let mut bins = 0;
+        while demo.advance(t, 1.0, 1.0).running {
+            bins = bins.max(demo.player.track.bins().len());
+            t += 1.0 / 15.0;
+        }
+        let demo_rec = demo.finish();
+        assert!(bins > 0, "no live levels");
+        let (a, b) = (lock(&whole), lock(&stepped));
+        assert_eq!(format!("{:?}", a.matcher), format!("{:?}", b.matcher));
+        assert_eq!(rec.levels.bins().len(), demo_rec.levels.bins().len());
+    }
 }

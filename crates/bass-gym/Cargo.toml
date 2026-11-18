@@ -21,6 +21,8 @@ chrono.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
+# Saves the frames of BASS_GYM_RECORD (already a dependency of eframe).
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.17", default-features = false }

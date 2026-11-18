@@ -82,6 +82,8 @@ Handled in `bass-gym/src/app/` (`mod.rs`, `screenshot.rs`) and `main.rs`:
 | `BASS_GYM_EXERCISE=<id>` | Exercise shown (`basic_timing`, `basic_scales`, `diatonic_chords`) |
 | `BASS_GYM_PREFS=<page id>` | Opens a preferences page (drawn in the main window in screenshot mode) |
 | `BASS_GYM_FAKE_SESSION=1` | Runs `bg-exercises/src/fake_session.rs` and opens the Score + Audio tab; `=editor` opens the marker editor too, `=stats` the Statistics tab, `=grid` leaves the results closed to show the beat grid |
+| `BASS_GYM_DEMO=1` | Plays the same fake session in real time, silently, through the live beat grid (Basic timing, scales and chords); `=results` opens the results when it ends |
+| `BASS_GYM_RECORD=<dir>` | Saves `frame-00001.png`... every frame (after 1 s) and quits; `BASS_GYM_RECORD_SECONDS` (10) and `BASS_GYM_RECORD_FPS` (15). The demo then advances one frame step per saved frame |
 
 For screenshots, set `HOME` to a scratch folder so the real settings and presets stay
 untouched: the fake session changes the exercise's session settings.

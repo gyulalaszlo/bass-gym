@@ -501,6 +501,7 @@ dependencies = [
  "directories",
  "eframe",
  "env_logger",
+ "image",
  "log",
  "muda",
  "serde",

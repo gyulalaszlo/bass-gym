@@ -65,6 +65,8 @@ pub struct BassGymApp {
     ctx: egui::Context,
     settings_rev: u64,
     screenshot: Option<Screenshot>,
+    /// When `BASS_GYM_DEMO` started the exercise's demo.
+    demo_started: Option<std::time::Instant>,
 }
 
 /// What the shell's views ask for.
@@ -151,6 +153,7 @@ impl BassGymApp {
             ctx: cc.egui_ctx.clone(),
             settings_rev: u64::MAX,
             screenshot: Screenshot::from_env(),
+            demo_started: None,
             app_theme: ThemeCache::default(),
         };
         if std::env::var_os("BASS_GYM_FAKE_SESSION").is_some()
@@ -161,7 +164,20 @@ impl BassGymApp {
                 settings: &mut app.settings,
                 scoring: &app.scoring,
                 data_dir: app.data_dir.as_deref(),
+                demo_time: None,
             });
+        }
+        if std::env::var_os("BASS_GYM_DEMO").is_some()
+            && let Some(slot) = app.slots.get_mut(app.selected)
+        {
+            slot.et.debug_demo(&mut ExerciseCtx {
+                engine: &mut app.engine,
+                settings: &mut app.settings,
+                scoring: &app.scoring,
+                data_dir: app.data_dir.as_deref(),
+                demo_time: Some(0.0),
+            });
+            app.demo_started = Some(std::time::Instant::now());
         }
         if let Some(page) = std::env::var("BASS_GYM_PREFS")
             .ok()
@@ -176,6 +192,14 @@ impl BassGymApp {
         }
         app.refresh_settings();
         app
+    }
+
+    /// `BASS_GYM_DEMO`: how far the demo has got, by the frame recorder's clock while
+    /// it records, else by the wall clock.
+    fn demo_time(&self) -> Option<f64> {
+        let started = self.demo_started?;
+        let recorded = self.screenshot.as_ref().and_then(Screenshot::demo_time);
+        Some(recorded.unwrap_or_else(|| started.elapsed().as_secs_f64()))
     }
 
     fn refresh_settings(&mut self) {
@@ -401,6 +425,7 @@ impl eframe::App for BassGymApp {
                 };
                 kit::show::<Tuner>(ui, "tuner", &props, &theme.tuner);
                 ui.add_space(theme.tuner_gap);
+                let demo_time = self.demo_time();
                 if let Some(slot) = self.slots.get_mut(self.selected) {
                     let roots: Vec<String> = self
                         .store
@@ -441,6 +466,7 @@ impl eframe::App for BassGymApp {
                         settings: &mut self.settings,
                         scoring: &self.scoring,
                         data_dir: self.data_dir.as_deref(),
+                        demo_time,
                     };
                     // The Exercise Control Toolbar stays put; only the exercise area scrolls.
                     show_toolbar(ui, &theme.toolbar, |tb| slot.et.toolbar(tb, &mut ectx));

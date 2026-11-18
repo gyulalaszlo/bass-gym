@@ -52,6 +52,8 @@ What this means in practice:
 - Render the app icon: `cargo icon` (after editing `assets/icon/icon.svg`, or
   `icon-small.svg`, the simplified drawing used at 16 and 32 px). The outputs are
   committed; `main.rs::icon` embeds `icon-256.png` as the window / Dock icon.
+- README screenshots and GIFs: `scripts/readme-media.sh` (needs ffmpeg) rewrites
+  `docs/media/` from the fake session and the demo. Rerun it after visible UI changes.
 
 ## Packaging (macOS)
 

@@ -4,8 +4,8 @@ use bg_ui::egui::{self, RichText, Ui};
 use bg_ui::kit::{self, Emit, ThemeCache, View};
 use bg_ui::theme::{PRESETS, Palette, Rgb, ThemePrefs, section};
 use bg_ui::view::{
-    SCORE_SIZE_RANGE, ViewPrefs, WAVE_HEIGHT_RANGE, WAVE_RANGE_RANGE, WAVE_TOP_RANGE, WavePosition,
-    WavePrefs, WaveShape, ZOOM_STEPS,
+    BAND_WEIGHT_RANGE, SCORE_SIZE_RANGE, ViewPrefs, WAVE_HEIGHT_RANGE, WAVE_RANGE_RANGE,
+    WAVE_TOP_RANGE, WavePosition, WavePrefs, WaveShape, ZOOM_STEPS,
 };
 use bg_ui::widgets::button::{button, selectable, selectable_value};
 use bg_ui::widgets::controls::{checkbox, dropdown_value, number_field, slider_field};
@@ -243,6 +243,18 @@ impl View for Waveform {
                             .color(theme.note),
                         );
                         ui.end_row();
+                        for (i, band) in ["Low band colour", "Mid band colour", "High band colour"]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            ui.label(band);
+                            ui.add(slider_field(&mut w.band_weights[i], BAND_WEIGHT_RANGE).step_by(0.1).suffix("×"))
+                                .on_hover_text(
+                                    "How much this band counts towards the waveform's colour. \
+                                     Low is below 250 Hz, mid up to 1.5 kHz, high above.",
+                                );
+                            ui.end_row();
+                        }
                         ui.label("Note loudness");
                         checkbox(ui, &mut w.level_ticks, "Mark it on the waveform");
                         ui.end_row();

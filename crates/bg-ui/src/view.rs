@@ -57,6 +57,8 @@ pub const WAVE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 24.0..=160.0;
 pub const WAVE_TOP_RANGE: std::ops::RangeInclusive<f32> = -30.0..=0.0;
 /// Range of the depth of the waveform's scale, in dB.
 pub const WAVE_RANGE_RANGE: std::ops::RangeInclusive<f32> = 24.0..=72.0;
+/// Range of each band's weight in the waveform's colour.
+pub const BAND_WEIGHT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10.0;
 
 /// Where the waveform sits on the beat grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +95,10 @@ pub struct WavePrefs {
     pub range_db: f32,
     /// Mark each note's attack loudness on the waveform.
     pub level_ticks: bool,
+    /// How much the low, mid and high bands count towards the waveform's colour. The
+    /// low band holds most of a bass's energy, so by default the others are lifted to
+    /// show the tone and the attack at all.
+    pub band_weights: [f32; 3],
 }
 
 impl Default for WavePrefs {
@@ -105,6 +111,7 @@ impl Default for WavePrefs {
             top_db: 0.0,
             range_db: 48.0,
             level_ticks: true,
+            band_weights: [1.0, 2.0, 4.0],
         }
     }
 }

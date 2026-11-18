@@ -13,9 +13,6 @@ use egui::{Color32, Mesh, Painter, Rect, Shape, Stroke, pos2};
 use crate::view::{DbScale, WaveShape};
 use crate::widgets::time_axis::TimeAxis;
 
-/// How much each band counts towards the colour. The low band holds most of a bass's
-/// energy, so the others are lifted to show the tone and the attack at all.
-const BAND_WEIGHT: [f32; 3] = [1.0, 2.0, 4.0];
 /// Guide lines every this many dB below the top.
 const GUIDE_STEP_DB: f32 = 12.0;
 
@@ -25,6 +22,8 @@ pub struct SpectralStyle {
     pub shape: WaveShape,
     /// Colours of the low, mid and high bands.
     pub bands: [Color32; 3],
+    /// How much each band counts towards the colour (`WavePrefs.band_weights`).
+    pub weights: [f32; 3],
     /// How strongly the sample peaks show behind the body.
     pub peak_alpha: f32,
     pub guide: Color32,
@@ -75,12 +74,12 @@ pub fn columns(bins: &[TimedBin], axis: TimeAxis, left: f32, width: usize) -> Ve
 }
 
 /// The colour of a column with this band energy: the band colours mixed by their
-/// weighted share.
-pub fn band_colour(energy: [f32; 3], bands: [Color32; 3]) -> Color32 {
+/// share of the amplitude, each times its weight.
+pub fn band_colour(energy: [f32; 3], bands: [Color32; 3], weights: [f32; 3]) -> Color32 {
     let w: Vec<f32> = energy
         .iter()
-        .zip(BAND_WEIGHT)
-        .map(|(e, k)| e.max(0.0).sqrt() * k)
+        .zip(weights)
+        .map(|(e, k)| e.max(0.0).sqrt() * k.max(0.0))
         .collect();
     let sum: f32 = w.iter().sum();
     if sum <= 0.0 {
@@ -137,7 +136,7 @@ pub fn paint(p: &Painter, rect: Rect, axis: TimeAxis, bins: &[TimedBin], style: 
     {
         let Some(col) = col else { continue };
         let x = rect.left() + i as f32;
-        let colour = band_colour(col.energy, style.bands);
+        let colour = band_colour(col.energy, style.bands, style.weights);
         let mut bar = |h: f32, c: Color32| {
             let (top, bottom) = span_y(rect, style.shape, h);
             let (top, bottom) = match style.shape {
@@ -240,11 +239,18 @@ mod tests {
             Color32::from_rgb(200, 0, 0),
             Color32::WHITE,
         ];
-        assert_eq!(band_colour([1.0, 0.0, 0.0], bands), bands[0]);
-        assert_eq!(band_colour([0.0, 0.0, 0.0], bands), bands[0]);
+        let weights = [1.0, 2.0, 4.0];
+        assert_eq!(band_colour([1.0, 0.0, 0.0], bands, weights), bands[0]);
+        assert_eq!(band_colour([0.0, 0.0, 0.0], bands, weights), bands[0]);
         // Mid at a quarter of low's amplitude, weighted 2: a third of the colour.
-        let c = band_colour([1.0, 0.25 * 0.25, 0.0], bands);
+        let c = band_colour([1.0, 0.25 * 0.25, 0.0], bands, weights);
         assert_eq!((c.r(), c.b()), (67, 133));
+        // Weighted the same, mid's quarter amplitude is a fifth of the colour.
+        let c = band_colour([1.0, 0.25 * 0.25, 0.0], bands, [1.0, 1.0, 1.0]);
+        assert_eq!((c.r(), c.b()), (40, 160));
+        // A band weighted 0 doesn't show at all.
+        let c = band_colour([1.0, 1.0, 1.0], bands, [1.0, 0.0, 0.0]);
+        assert_eq!(c, bands[0]);
     }
 
     #[test]

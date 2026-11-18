@@ -294,6 +294,7 @@ fn paint_wave(p: &Painter, props: &Props, theme: &Theme, wave: LiveWave, rect: R
         scale: wave.prefs.scale(),
         shape: wave.prefs.shape,
         bands: t.bands,
+        weights: wave.prefs.band_weights,
         peak_alpha: t.peak_alpha,
         guide: t.guide,
     };

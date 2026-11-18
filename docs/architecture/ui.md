@@ -208,8 +208,9 @@ targets fill the beat grid's chord band with note names, so the lane is 108 tall
 - `widgets/spectral.rs` paints `TimedBin`s on a fixed dB scale (`view.rs::DbScale`, from
   `WavePrefs.top_db` / `range_db`: 0 dBFS and 48 dB by default), never zoomed to fit, so
   a loudness has the same height all session. Per 1 pt column: the sample peak faint,
-  the band RMS solid, coloured by the weighted band shares (low cyan, mid amber, high
-  text: grade colours are left for the ticks). `WaveShape` is Mirrored or FromBaseline,
+  the band RMS solid, coloured by the band shares times `WavePrefs.band_weights`
+  (default 1 / 2 / 4, set in the Display preferences; low cyan, mid amber, high text:
+  grade colours are left for the ticks). `WaveShape` is Mirrored or FromBaseline,
   with dB guides every 12 dB. `paint_ticks` marks notes' attack loudness on it.
 - `views/marker_editor/` is a generic tier-2 component: it takes a `PeakSource`,
   read-only overlays, the owner's `Marker`s, a snap function and a `new_marker` factory,

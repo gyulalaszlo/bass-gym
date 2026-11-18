@@ -158,6 +158,7 @@ fn paint_wave(
         scale: p.wave.scale(),
         shape: p.wave.shape,
         bands: theme.bands,
+        weights: p.wave.band_weights,
         peak_alpha: theme.peak_alpha,
         guide: theme.guide,
     };

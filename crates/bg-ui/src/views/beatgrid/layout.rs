@@ -303,7 +303,7 @@ mod tests {
                 assert_eq!((l.grid.top(), wave.bottom()), (0.0, sz.y));
             }
         }
-        // Hidden: no strip, but the notes' meters can still use the scale.
+        // Hidden: no strip.
         prefs.show = false;
         let p = Props {
             wave: Some(LiveWave {

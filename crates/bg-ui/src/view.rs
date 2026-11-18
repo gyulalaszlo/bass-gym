@@ -93,8 +93,6 @@ pub struct WavePrefs {
     pub range_db: f32,
     /// Mark each note's attack loudness on the waveform.
     pub level_ticks: bool,
-    /// A small level meter beside each played note on the beat grid.
-    pub level_meters: bool,
 }
 
 impl Default for WavePrefs {
@@ -107,7 +105,6 @@ impl Default for WavePrefs {
             top_db: 0.0,
             range_db: 48.0,
             level_ticks: true,
-            level_meters: false,
         }
     }
 }

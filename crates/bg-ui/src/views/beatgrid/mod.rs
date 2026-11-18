@@ -50,8 +50,8 @@ pub struct Props<'a> {
     pub lane_height: f32,
     /// Divides the visible span (larger = zoomed in, so notes move slower).
     pub zoom: f64,
-    /// The input's waveform and the notes' loudness. The strip shows if
-    /// `prefs.show`; the meters by the notes follow `prefs.level_meters` either way.
+    /// The input's waveform and the notes' loudness marks on it, shown if
+    /// `prefs.show`.
     pub wave: Option<LiveWave<'a>>,
 }
 

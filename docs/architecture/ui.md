@@ -156,8 +156,7 @@ Results score has its own `.results_score_size`.
 `wave` adds the input's spectral waveform (`widgets/spectral.rs`) in a strip above the
 grid (below the score) or below it, `ViewPrefs.wave.position` and `.height`, through the
 `wave_top` / `wave_bottom` slots; all of `WavePrefs` is set in the Display preferences'
-Waveform section. It shows only if `prefs.show`; the loudness meters by
-the brackets (`level_meters`) work without it. With `level_ticks` each note's
+Waveform section. It shows only if `prefs.show`. With `level_ticks` each note's
 `level_db` is marked on it in the note's grade colour, across its attack. Hovering a
 played note shows its relative level (`layout::note_at`, `level_text`). The exercises
 fill `bins` through `live_wave.rs`: while running, `sync` copies the bins behind now
@@ -177,9 +176,8 @@ Draw order (`paint.rs`, one function per step):
 4. Chord band, when `chords` isn't empty.
 5. Expected notes as rectangles (height 20, or 30 if accented). Undecided: `text`
    outline, `cyan` while active. Decided: grade colour at 0.18 fill plus a stroke.
-6. Played notes as brackets in their grade colour, with a timing-error line and, with
-   `level_meters`, a loudness meter left of the bracket. Extra notes sit in a lane
-   above, in red. In `Separate` mode a harmony dot appears above the note.
+6. Played notes as brackets in their grade colour, with a timing-error line. Extra notes
+   sit in a lane above, in red. In `Separate` mode a harmony dot appears above the note.
 7. Magenta now line with a triangle.
 
 Culling relies on time-sorted vectors.

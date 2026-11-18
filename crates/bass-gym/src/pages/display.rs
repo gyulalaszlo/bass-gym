@@ -244,10 +244,7 @@ impl View for Waveform {
                         );
                         ui.end_row();
                         ui.label("Note loudness");
-                        ui.vertical(|ui| {
-                            checkbox(ui, &mut w.level_ticks, "Mark it on the waveform");
-                            checkbox(ui, &mut w.level_meters, "Meter beside each played note");
-                        });
+                        checkbox(ui, &mut w.level_ticks, "Mark it on the waveform");
                         ui.end_row();
                     });
             });

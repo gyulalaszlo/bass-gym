@@ -258,19 +258,6 @@ fn paint_played(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {
             [Pos2::new(xs, bottom - 2.0), Pos2::new(xe, bottom - 2.0)],
             Stroke::new(2.0, color.gamma_multiply(0.8)),
         );
-        if let (Some(wave), Some(level)) = (props.wave, pl.level_db)
-            && wave.prefs.level_meters
-        {
-            paint_meter(
-                p,
-                theme,
-                wave,
-                level,
-                xs,
-                egui::Rangef::new(top, bottom),
-                color,
-            );
-        }
         p.vline(xs, top..=bottom, Stroke::new(2.5, color));
         p.hline(xs..=xs + tick, top, Stroke::new(2.5, color));
         p.hline(xs..=xs + tick, bottom, Stroke::new(2.5, color));
@@ -335,26 +322,6 @@ fn paint_wave(p: &Painter, props: &Props, theme: &Theme, wave: LiveWave, rect: R
         rect.y_range(),
         Stroke::new(2.5, theme.now),
     );
-}
-
-/// A played note's loudness as a small meter left of its bracket at `x`, spanning
-/// `ys`, on the waveform's scale.
-fn paint_meter(
-    p: &Painter,
-    theme: &Theme,
-    wave: LiveWave,
-    level: f32,
-    x: f32,
-    ys: egui::Rangef,
-    color: egui::Color32,
-) {
-    let t = &theme.wave;
-    let right = x - t.meter_gap;
-    let track = Rect::from_x_y_ranges((right - t.meter_width)..=right, ys);
-    p.rect_filled(track, 0.0, t.meter_track);
-    let h = wave.prefs.scale().height(level) * track.height();
-    let fill = Rect::from_x_y_ranges(track.x_range(), (track.bottom() - h)..=track.bottom());
-    p.rect_filled(fill, 0.0, color);
 }
 
 fn paint_now(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {

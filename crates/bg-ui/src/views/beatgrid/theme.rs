@@ -104,11 +104,6 @@ pub struct WaveTheme {
     /// A note's loudness mark on the waveform: its thickness and least length.
     pub tick_width: f32,
     pub tick_min_len: f32,
-    /// A note's loudness meter beside its bracket: width, gap to the bracket and the
-    /// colour of its empty part.
-    pub meter_width: f32,
-    pub meter_gap: f32,
-    pub meter_track: Color32,
 }
 
 impl Theme {
@@ -151,9 +146,6 @@ impl Theme {
                 guide: t.grid().gamma_multiply(0.6),
                 tick_width: 3.0,
                 tick_min_len: 6.0,
-                meter_width: 4.0,
-                meter_gap: 3.0,
-                meter_track: t.grid(),
             },
             now: t.magenta(),
             metrics: Metrics::new(t),

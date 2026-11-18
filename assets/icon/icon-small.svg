@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Bass Gym app icon for 16 and 32 px: the same picture with fewer, bolder shapes. -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#0b1118"/>
+  <g stroke-linecap="round" stroke-width="44">
+    <line x1="150" y1="290" x2="874" y2="290" stroke="#ffa21a"/>
+    <line x1="150" y1="438" x2="874" y2="438" stroke="#1ee35c"/>
+    <line x1="150" y1="586" x2="874" y2="586" stroke="#16e0ff"/>
+    <line x1="150" y1="734" x2="874" y2="734" stroke="#ff45ee"/>
+  </g>
+  <g stroke="#0b1118" stroke-width="24">
+    <rect x="170" y="664" width="200" height="140" rx="40" fill="#ff45ee"/>
+    <rect x="340" y="516" width="200" height="140" rx="40" fill="#16e0ff"/>
+    <rect x="510" y="368" width="200" height="140" rx="40" fill="#1ee35c"/>
+    <rect x="680" y="220" width="200" height="140" rx="40" fill="#ffa21a"/>
+  </g>
+</svg>

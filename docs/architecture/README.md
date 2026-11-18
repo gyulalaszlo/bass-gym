@@ -34,6 +34,7 @@ Dependencies point one way:
 | `bg-exercises` | Basic timing, Basic scales, Basic chords, `TimingSession`, `Accompaniment` | bg-core, bg-dsp, bg-audio, bg-sound, bg-ui |
 | `bass-gym` | App shell, preference pages, directories | all of the above |
 | `sf2pack` | FLAC to SF2 packing tool | standalone (dev-dep of bg-sound) |
+| `icongen` | Renders `assets/icon/*.svg` into `AppIcon.icns` and `icon-256.png` | standalone (resvg, macOS `iconutil`) |
 
 What this means in practice:
 - Widgets in `bg-ui` can name `Chord`, `Scale`, `Matcher` and `BarPlan` (bg-core), but
@@ -48,6 +49,9 @@ What this means in practice:
 - Format: `cargo fmt` (edition 2024 `rustfmt.toml`; a pre-commit hook lives in
   `.githooks/`)
 - Build soundfonts: `cargo soundfonts` (`assets/soundfonts/*.sf2` is git-ignored)
+- Render the app icon: `cargo icon` (after editing `assets/icon/icon.svg`, or
+  `icon-small.svg`, the simplified drawing used at 16 and 32 px). The outputs are
+  committed; `main.rs::icon` embeds `icon-256.png` as the window / Dock icon.
 
 ## Debug environment variables
 

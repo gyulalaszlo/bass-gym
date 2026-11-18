@@ -50,7 +50,7 @@ mod imp {
     fn build() -> muda::Result<Menu> {
         let sep = PredefinedMenuItem::separator;
         let about = AboutMetadata {
-            name: Some("bass-gym".into()),
+            name: Some("Bass Gym".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             ..Default::default()
         };
@@ -63,12 +63,12 @@ mod imp {
         // Quit through the app (not NSApp's terminate:) so settings and state are saved.
         let quit = MenuItem::with_id(
             QUIT,
-            "Quit bass-gym",
+            "Quit Bass Gym",
             true,
             Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)),
         );
         let app = Submenu::with_items(
-            "bass-gym",
+            "Bass Gym",
             true,
             &[
                 &PredefinedMenuItem::about(None, Some(about)),

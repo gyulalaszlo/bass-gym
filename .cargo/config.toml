@@ -1,3 +1,5 @@
 [alias]
 # Builds assets/soundfonts/*.sf2 from the recordings in samples/.
 soundfonts = "run -p sf2pack --release -- samples/e-piano assets/soundfonts --name E-Piano"
+# Renders assets/icon/*.svg into AppIcon.icns and icon-256.png.
+icon = "run -p icongen --release"

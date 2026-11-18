@@ -25,6 +25,8 @@ pub struct Props<'a> {
     pub data_dir: Option<&'a Path>,
     /// Distance between staff lines (the results score size preference).
     pub staff_spacing: f32,
+    /// The spectral waveform's scale and look, shared with the beat grid.
+    pub wave: &'a crate::view::WavePrefs,
 }
 
 impl Props<'_> {
@@ -98,11 +100,13 @@ mod tests {
         });
         let theme = Theme::new(&Tokens::default());
         let sent = RefCell::new(Vec::new());
+        let wave = crate::view::WavePrefs::default();
         let mut ui_fn = |ui: &mut Ui| {
             let props = Props {
                 review: &review,
                 data_dir: None,
                 staff_spacing: 8.0,
+                wave: &wave,
             };
             sent.borrow_mut()
                 .extend(show::<ReviewView>(ui, "review", &props, &theme));

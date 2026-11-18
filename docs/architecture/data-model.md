@@ -21,6 +21,7 @@ pub struct Expected {
 }
 pub struct Played {
     pub onset: f64, pub offset: Option<f64>, pub peak_db: f32,
+    pub level_db: Option<f32>,    // attack loudness, see Loudness
     pub freq: Option<f32>, pub harmony: Option<f32>,
     pub matched: Option<usize>,   // None = extra note
 }
@@ -160,6 +161,21 @@ using `accompaniment::preview_targets`, which leaves out the random anticipation
 - `stats().harmony` counts matched notes, plus extras whose pitch was judged. The
   "unknown" bucket only counts matched notes.
 - `music.rs::note_name` is sharps only. `PPQ = 960`.
+
+## Loudness
+
+- `Played.peak_db` is the sample peak: from the onset hop, then the note's peak at
+  note-off. `Played.level_db` is the attack loudness (audio.md, Input levels), set by
+  `Matcher::on_level`, which finds the note by onset (within 5 ms, among the last
+  four), since the level can come after the next onset.
+- A note's relative level is `Played::relative_db(reference)`, ± dB from
+  `Matcher::level_reference()`: the median `level_db` of the notes played so far (count-in
+  excluded, extras included). Live, the reference moves as the session goes on.
+- `SessionStats.levels_db` / `accent_levels_db` (Level σ, Accent Δ and the level
+  histogram) use `Played::loudness_db`: `level_db`, or `peak_db` without one.
+  `note_levels` (`NoteLevel { time, rel_db, accent, grade }`, time from the session
+  start like `BarStats.start`) and `level_reference_db` feed the dynamics plot.
+- The report JSON has `level_db` on each played note from format 2.
 
 ## Score (`bg-core/src/score.rs`)
 

@@ -2,9 +2,10 @@
 
 use egui::{Color32, FontId, Stroke, Vec2, vec2};
 
-use crate::theme::Tokens;
+use crate::theme::{GradeColors, Tokens};
 use crate::views::marker_editor;
 use crate::widgets::score;
+use crate::widgets::spectral::TickStyle;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -14,6 +15,15 @@ pub struct Theme {
     pub wave_bg: Color32,
     pub wave_frame: Stroke,
     pub wave: Color32,
+    /// The spectral waveform: low, mid and high band colours, how strongly the sample
+    /// peaks show, and its dB guide lines.
+    pub bands: [Color32; 3],
+    pub peak_alpha: f32,
+    pub guide: Color32,
+    /// Notes' loudness marks, in their grade colour (extras in `extra`).
+    pub ticks: TickStyle,
+    pub grades: GradeColors,
+    pub extra: Color32,
     /// Audio that was overwritten, and lost frames.
     pub overwritten: Color32,
     pub gap: Color32,
@@ -66,6 +76,15 @@ impl Theme {
             wave_bg: t.bg(),
             wave_frame: Stroke::new(1.0, t.grid()),
             wave: t.text().gamma_multiply(0.65),
+            bands: [t.cyan(), t.amber(), t.text()],
+            peak_alpha: 0.35,
+            guide: t.grid().gamma_multiply(0.6),
+            ticks: TickStyle {
+                width: 2.0,
+                min_len: 4.0,
+            },
+            grades: GradeColors::new(t),
+            extra: t.red(),
             overwritten: t.raised(),
             gap: t.amber().gamma_multiply(0.4),
             label_font: t.mono(11.0),

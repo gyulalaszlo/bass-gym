@@ -3,8 +3,9 @@
 use bg_core::score::{self, ScoreInput};
 use egui::{Align2, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 
-use super::{Layout, LiveScore, Props, Theme};
+use super::{Layout, LiveScore, LiveWave, Props, Theme};
 use crate::widgets::score::{ScoreView, paint_fixed_lead};
+use crate::widgets::spectral::{self, SpectralStyle, TickStyle};
 
 /// A painter clipped to `rect` as well as to wherever `p` was already clipped.
 fn clipped(p: &Painter, rect: Rect) -> Painter {
@@ -14,6 +15,9 @@ fn clipped(p: &Painter, rect: Rect) -> Painter {
 pub fn paint(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {
     if let (Some(live), Some(staff)) = (props.score, l.staff) {
         paint_score(&clipped(p, staff), props, theme, live, staff, l);
+    }
+    if let (Some(wave), Some(rect)) = (props.wave, l.wave) {
+        paint_wave(&clipped(p, rect), props, theme, wave, rect, l);
     }
     let p = clipped(p, l.grid);
     p.rect_filled(l.grid, 0.0, theme.bg);
@@ -254,6 +258,19 @@ fn paint_played(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {
             [Pos2::new(xs, bottom - 2.0), Pos2::new(xe, bottom - 2.0)],
             Stroke::new(2.0, color.gamma_multiply(0.8)),
         );
+        if let (Some(wave), Some(level)) = (props.wave, pl.level_db)
+            && wave.prefs.level_meters
+        {
+            paint_meter(
+                p,
+                theme,
+                wave,
+                level,
+                xs,
+                egui::Rangef::new(top, bottom),
+                color,
+            );
+        }
         p.vline(xs, top..=bottom, Stroke::new(2.5, color));
         p.hline(xs..=xs + tick, top, Stroke::new(2.5, color));
         p.hline(xs..=xs + tick, bottom, Stroke::new(2.5, color));
@@ -279,6 +296,65 @@ fn paint_played(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {
             }
         }
     }
+}
+
+/// The input's spectral waveform on the grid's axis, each note's loudness marked on it,
+/// and the now line through it.
+fn paint_wave(p: &Painter, props: &Props, theme: &Theme, wave: LiveWave, rect: Rect, l: &Layout) {
+    let t = &theme.wave;
+    p.rect_filled(rect, 0.0, t.bg);
+    let style = SpectralStyle {
+        scale: wave.prefs.scale(),
+        shape: wave.prefs.shape,
+        bands: t.bands,
+        peak_alpha: t.peak_alpha,
+        guide: t.guide,
+    };
+    // Nothing after now has been heard; bins can't be there, but keep it explicit.
+    let until = wave.bins.partition_point(|b| b.time <= props.now);
+    spectral::paint(p, rect, l.axis, &wave.bins[..until], &style);
+    if wave.prefs.level_ticks {
+        let (m, n) = (props.matcher, &theme.note);
+        let first = m.played.partition_point(|p| p.onset + 1.0 < l.t0);
+        let notes = m.played[first..].iter().filter_map(|pl| {
+            let colour = pl
+                .matched
+                .and_then(|i| m.outcomes.get(i)?.grade)
+                .map_or(n.extra, |g| n.grades.get(g));
+            Some((pl.onset, pl.level_db?, colour))
+        });
+        let ticks = TickStyle {
+            width: t.tick_width,
+            min_len: t.tick_min_len,
+        };
+        spectral::paint_ticks(p, rect, l.axis, &style, ticks, notes);
+    }
+    p.rect_stroke(rect, 0.0, t.frame, StrokeKind::Inside);
+    p.vline(
+        l.axis.x(props.now),
+        rect.y_range(),
+        Stroke::new(2.5, theme.now),
+    );
+}
+
+/// A played note's loudness as a small meter left of its bracket at `x`, spanning
+/// `ys`, on the waveform's scale.
+fn paint_meter(
+    p: &Painter,
+    theme: &Theme,
+    wave: LiveWave,
+    level: f32,
+    x: f32,
+    ys: egui::Rangef,
+    color: egui::Color32,
+) {
+    let t = &theme.wave;
+    let right = x - t.meter_gap;
+    let track = Rect::from_x_y_ranges((right - t.meter_width)..=right, ys);
+    p.rect_filled(track, 0.0, t.meter_track);
+    let h = wave.prefs.scale().height(level) * track.height();
+    let fill = Rect::from_x_y_ranges(track.x_range(), (track.bottom() - h)..=track.bottom());
+    p.rect_filled(fill, 0.0, color);
 }
 
 fn paint_now(p: &Painter, props: &Props, theme: &Theme, l: &Layout) {

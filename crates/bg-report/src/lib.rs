@@ -27,7 +27,7 @@ const MIDI_FILE: &str = "click_chords.mid";
 /// Name of the folder reports go in, within the app's data folder.
 pub const REPORTS_FOLDER: &str = "reports";
 /// Bumped when the JSON layout changes.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 /// Audio and events kept either side of the selected bars, in seconds.
 pub const PADDING: f64 = 0.5;
 
@@ -193,6 +193,8 @@ struct PlayedEntry {
     start: f64,
     end: Option<f64>,
     peak_db: f32,
+    /// Attack loudness, in dBFS (added in format 2).
+    level_db: Option<f32>,
     frequency: Option<f32>,
     midi: Option<i32>,
     cents: Option<f32>,
@@ -303,6 +305,7 @@ fn report(input: &ReportInput, region: &Region) -> Report {
                 start: rel(p.onset),
                 end: p.offset.map(rel),
                 peak_db: p.peak_db,
+                level_db: p.level_db,
                 frequency: p.freq,
                 midi: pitch.map(|x| x.0),
                 cents: pitch.map(|x| x.1),

@@ -73,6 +73,8 @@ pub struct Frame {
     pub scoring: ScoringThresholds,
     /// Most audio a session's recording keeps.
     pub max_recording_bytes: usize,
+    /// The running session's input levels in the beat grid's view.
+    pub levels: Vec<bg_audio::TimedBin>,
     /// The user's own scales (Basic scales).
     pub library: Vec<ScaleDef>,
 }

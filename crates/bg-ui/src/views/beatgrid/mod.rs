@@ -1,9 +1,10 @@
 //! Scrolling beat grid: upcoming notes approach the "now" line from the right; played
 //! notes are drawn over their targets in their grade colour as they pass. Optionally a
-//! live score sits above the grid, on the same time axis.
+//! live score sits above the grid, and the input's spectral waveform above or below it,
+//! all on the same time axis.
 //!
-//! A tier-1 [`View`]: no state, and nothing to emit yet. It has no `input.rs` because
-//! nothing in it is interactive.
+//! A tier-1 [`View`]: no state, and nothing to emit yet. It has no `input.rs`: the only
+//! input is hovering a played note, which shows its loudness.
 //!
 //! - `theme.rs`: how it looks, built from the tokens.
 //! - `layout.rs`: where things go (pure, tested).
@@ -15,16 +16,18 @@ mod theme;
 
 use std::convert::Infallible;
 
+use bg_audio::TimedBin;
 use bg_core::harmony::Scale;
 use bg_core::score::ScoreChord;
 use bg_core::{BarPlan, Matcher};
 use egui::{Sense, Ui};
 
 use crate::kit::{Emit, View};
+use crate::view::WavePrefs;
 use crate::widgets::score::StaffLayout;
 
-pub use layout::{Layout, layout};
-pub use theme::{BarTheme, ChordTheme, Metrics, NoteTheme, Theme};
+pub use layout::{Layout, layout, span};
+pub use theme::{BarTheme, ChordTheme, Metrics, NoteTheme, Theme, WaveTheme};
 
 /// The beat grid. Show it with [`crate::kit::show`].
 pub struct Beatgrid;
@@ -47,6 +50,17 @@ pub struct Props<'a> {
     pub lane_height: f32,
     /// Divides the visible span (larger = zoomed in, so notes move slower).
     pub zoom: f64,
+    /// The input's waveform and the notes' loudness. The strip shows if
+    /// `prefs.show`; the meters by the notes follow `prefs.level_meters` either way.
+    pub wave: Option<LiveWave<'a>>,
+}
+
+/// The waveform strip: the input's level bins and how to show them.
+#[derive(Clone, Copy)]
+pub struct LiveWave<'a> {
+    /// Time-sorted; only those in view are needed.
+    pub bins: &'a [TimedBin],
+    pub prefs: &'a WavePrefs,
 }
 
 /// What the live score needs beyond the grid's own data.
@@ -82,14 +96,30 @@ impl View for Beatgrid {
 
     fn view(props: &Props, theme: &Theme, ui: &mut Ui, _out: &mut Emit<Infallible>) {
         let size = layout::size(props, &theme.metrics, ui.available_width());
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        if ui.is_rect_visible(rect) {
-            paint::paint(
-                ui.painter(),
-                props,
-                theme,
-                &layout(props, &theme.metrics, rect),
-            );
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
         }
+        let l = layout(props, &theme.metrics, rect);
+        paint::paint(ui.painter(), props, theme, &l);
+        if let Some(pos) = resp.hover_pos()
+            && let Some(i) = layout::note_at(props, &l, pos)
+        {
+            let p = &props.matcher.played[i];
+            let reference = props.matcher.level_reference();
+            resp.on_hover_ui_at_pointer(|ui| {
+                ui.label(level_text(p.level_db, reference));
+            });
+        }
+    }
+}
+
+/// A played note's loudness for its tooltip: relative to the session's median, then in
+/// dBFS.
+pub fn level_text(level_db: Option<f32>, reference: Option<f32>) -> String {
+    match (level_db, reference) {
+        (Some(l), Some(r)) => format!("{:+.1} dB from the median ({l:.1} dBFS)", l - r),
+        (Some(l), None) => format!("{l:.1} dBFS"),
+        (None, _) => "Loudness not measured yet".to_owned(),
     }
 }

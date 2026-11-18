@@ -5,6 +5,7 @@ pub mod basic_chords;
 pub mod basic_scales;
 pub mod basic_timing;
 mod fake_session;
+pub mod live_wave;
 pub mod timing_session;
 
 use bg_ui::ExerciseType;

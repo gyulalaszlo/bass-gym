@@ -82,6 +82,8 @@ impl Grid<'_> {
 
 pub struct Main<'a> {
     pub running: bool,
+    /// The input's level bins for the grid's waveform.
+    pub wave_bins: &'a [bg_audio::TimedBin],
     pub meter: TimingMeter,
     pub grid: Grid<'a>,
     /// The time the grid shows.
@@ -175,6 +177,11 @@ pub fn main(m: &Model) -> Main<'_> {
         }
     });
     Main {
+        wave_bins: if m.has_results {
+            crate::live_wave::shown(f.running, &f.levels, &m.capture)
+        } else {
+            &[]
+        },
         running: f.running,
         meter,
         grid,
@@ -215,6 +222,7 @@ pub struct Results<'a> {
     pub scoring: &'a ScoringThresholds,
     pub review: Option<&'a Review>,
     pub staff_spacing: f32,
+    pub wave: &'a bg_ui::view::WavePrefs,
 }
 
 pub fn results(m: &Model) -> Results<'_> {
@@ -226,5 +234,6 @@ pub fn results(m: &Model) -> Results<'_> {
         scoring: &m.frame.scoring,
         review: m.review.as_ref(),
         staff_spacing: m.frame.view.results_score_size,
+        wave: &m.frame.view.wave,
     }
 }

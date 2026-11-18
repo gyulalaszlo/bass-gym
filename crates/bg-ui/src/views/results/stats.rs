@@ -7,6 +7,7 @@ use bg_core::scoring::{mean, std_dev};
 use bg_core::{Grade, ScoringThresholds, SessionStats};
 use egui::{Color32, RichText, Ui, vec2};
 
+use super::dynamics::dynamics_timeline;
 use super::format_duration;
 use super::theme::Theme;
 use super::timeline::accuracy_timeline;
@@ -227,6 +228,12 @@ fn results(
     if !stats.per_bar.is_empty() {
         ui.add_space(theme.section_gap);
         accuracy_timeline(ui, theme, &stats.per_bar);
+    }
+    if let Some(reference) = stats.level_reference_db
+        && !stats.note_levels.is_empty()
+    {
+        ui.add_space(theme.section_gap);
+        dynamics_timeline(ui, theme, &stats.note_levels, stats.duration_s, reference);
     }
 
     ui.add_space(theme.section_gap);

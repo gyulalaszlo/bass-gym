@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use bg_sound::{SampleBuffer, SampleWriter, SoundEvent, SoundKind};
 
+use crate::levels::LevelTrack;
 use crate::session::Slot;
 
 /// How often to store a time anchor, in seconds.
@@ -58,6 +59,9 @@ pub struct Recording {
     pub stop_time: f64,
     /// Latency subtracted from input times when the session ended, in seconds.
     pub latency: f64,
+    /// Input levels for the spectral waveform. Kept whole, even where the audio was
+    /// overwritten.
+    pub levels: LevelTrack,
     anchors: Vec<Anchor>,
 }
 
@@ -184,6 +188,7 @@ impl Recorder {
             sounds: self.sounds,
             stop_time,
             latency,
+            levels: LevelTrack::default(),
             anchors: self.anchors,
         }
     }

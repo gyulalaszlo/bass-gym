@@ -6,11 +6,14 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bg_dsp::{NoteDetector, NoteEvent, PitchReading, PitchTracker, db};
+use bg_dsp::{
+    LevelBin, LevelBinner, NoteDetector, NoteEvent, NoteLevels, PitchReading, PitchTracker, db,
+};
 use rtrb::{Consumer, Producer};
 
 use crate::clock::Clock;
 use crate::config::AnalysisConfig;
+use crate::levels::{LevelTrack, TimedBin};
 use crate::output::OutMsg;
 use crate::recording::{Recorder, Recording, SessionId};
 use crate::session::{SessionIo, SessionLogic, SessionState};
@@ -120,6 +123,9 @@ pub(crate) struct WorkerShared {
     pub session_running: Arc<AtomicBool>,
     /// The latest finished recording, until fetched.
     pub recording: Arc<Mutex<Option<FinishedRecording>>>,
+    /// Input levels of the recorded session running now (moved into its recording when
+    /// it ends).
+    pub levels: Arc<Mutex<LevelTrack>>,
 }
 
 struct Analysis {
@@ -142,6 +148,9 @@ struct Analysis {
     meter_peak: f32,
     meter_energy: f32,
     meter_n: usize,
+    binner: LevelBinner,
+    bins: Vec<LevelBin>,
+    note_levels: NoteLevels,
 }
 
 pub(crate) fn run(rx: Receiver<WorkerCmd>, clock: Clock, shared: WorkerShared) {
@@ -178,6 +187,9 @@ pub(crate) fn run(rx: Receiver<WorkerCmd>, clock: Clock, shared: WorkerShared) {
                             meter_peak: 0.0,
                             meter_energy: 0.0,
                             meter_n: 0,
+                            binner: LevelBinner::new(sr),
+                            bins: Vec::new(),
+                            note_levels: NoteLevels::new(sr),
                         }
                     });
                 }
@@ -198,6 +210,11 @@ pub(crate) fn run(rx: Receiver<WorkerCmd>, clock: Clock, shared: WorkerShared) {
                         recorder: &mut recorder,
                     };
                     end_session(&mut session, &mut env, &shared);
+                    if spec.is_some()
+                        && let Ok(mut levels) = shared.levels.lock()
+                    {
+                        levels.clear();
+                    }
                     *env.recorder = spec.map(|s| (s.id, Recorder::new(s.max_bytes)));
                     logic.start(&mut env.io());
                     session = Some(logic);
@@ -267,12 +284,31 @@ pub(crate) fn run(rx: Receiver<WorkerCmd>, clock: Clock, shared: WorkerShared) {
 
                 events.clear();
                 a.detector.process(&buf, &mut events);
+                a.bins.clear();
+                a.binner.process(&buf, &mut a.bins);
                 let Some(offset) = a.offset else { continue };
                 let t = |sample: u64| offset + sample as f64 / sr - latency;
+                if recorder.is_some()
+                    && !a.bins.is_empty()
+                    && let Ok(mut levels) = shared.levels.lock()
+                {
+                    for &bin in &a.bins {
+                        levels.push(TimedBin {
+                            time: t(bin.start),
+                            bin,
+                        });
+                    }
+                }
                 let skip = (PITCH_SKIP_MS / 1000.0 * sr) as u64;
+                let history = &a.history;
+                let read = |from: u64, to: u64| history.slice(from, to);
                 for ev in &events {
                     match *ev {
                         NoteEvent::On { sample, level_db } => {
+                            let cut = a.note_levels.on_onset(sample, &read);
+                            if let (Some((onset, db)), Some(s)) = (cut, session.as_mut()) {
+                                s.note_level(t(onset), db);
+                            }
                             a.note_on = true;
                             a.note_start = sample;
                             a.note_freqs.clear();
@@ -313,6 +349,11 @@ pub(crate) fn run(rx: Receiver<WorkerCmd>, clock: Clock, shared: WorkerShared) {
                             }
                         }
                     }
+                }
+                if let Some((onset, db)) = a.note_levels.ready(a.consumed, &read)
+                    && let Some(s) = session.as_mut()
+                {
+                    s.note_level(t(onset), db);
                 }
                 // Early pitch of the sounding note, as soon as enough of it was heard.
                 if a.note_on && !a.pitch_sent && a.pitch_attempt < PITCH_ATTEMPTS_MS.len() {
@@ -400,7 +441,11 @@ fn end_session(session: &mut Option<Box<dyn SessionLogic>>, env: &mut Env, share
     if let Some((id, r)) = env.recorder.take()
         && let Ok(mut slot) = shared.recording.lock()
     {
-        *slot = Some((id, Arc::new(r.finish(now, latency))));
+        let mut rec = r.finish(now, latency);
+        if let Ok(mut levels) = shared.levels.lock() {
+            rec.levels = std::mem::take(&mut *levels);
+        }
+        *slot = Some((id, Arc::new(rec)));
     }
 }
 

@@ -2,9 +2,10 @@
 //! ([`Stats`], a view) and the pieces exercises add to it ([`block`]).
 //!
 //! - `dialog.rs`: the modal. `stats.rs`: tiles, histograms and tables.
-//! - `timeline.rs`: accuracy over time. `theme.rs`: how it all looks.
+//! - `timeline.rs`: accuracy over time. `dynamics.rs`: loudness over time. `theme.rs`: how it all looks.
 
 mod dialog;
+mod dynamics;
 mod stats;
 mod theme;
 mod timeline;

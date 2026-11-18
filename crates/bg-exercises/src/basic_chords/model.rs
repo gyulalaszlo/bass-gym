@@ -29,6 +29,8 @@ pub struct Frame {
     pub grade_mode: GradeMode,
     /// Most audio a session's recording keeps.
     pub max_recording_bytes: usize,
+    /// The running session's input levels in the beat grid's view.
+    pub levels: Vec<bg_audio::TimedBin>,
     /// A seed from the wall clock, for "New each start".
     pub wall_seed: u64,
 }

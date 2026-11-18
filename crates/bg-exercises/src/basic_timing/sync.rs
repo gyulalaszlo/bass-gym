@@ -10,23 +10,38 @@ use bg_ui::views::tuner::TunerPrefs;
 use super::model::{Frame, Model};
 use super::msg::Msg;
 use crate::basic_scales::ScaleLibrary;
+use crate::live_wave;
 use crate::timing_session::lock;
 
 /// This frame's reading, and the recording if it just arrived.
 pub fn sync(m: &Model, ctx: &ExerciseCtx) -> Vec<Msg> {
     let engine = &*ctx.engine;
     let clock = engine.clock();
+    let running = engine.session_running() && lock(&m.shared).running;
+    let view: ViewPrefs = ctx.settings.get(ViewPrefs::ID);
+    let levels = if running {
+        live_wave::fetch(
+            engine,
+            &m.shared,
+            clock.now(),
+            m.data.view.bars_behind,
+            view.zoom_factor(),
+        )
+    } else {
+        Vec::new()
+    };
     let mut msgs = vec![Msg::Frame(Frame {
-        running: engine.session_running() && lock(&m.shared).running,
+        running,
         clock_running: clock.is_running(),
         clock_now: clock.now(),
-        view: ctx.settings.get(ViewPrefs::ID),
+        view,
         a4: ctx.settings.get::<TunerPrefs>(TunerPrefs::ID).a4,
         scoring: ctx.scoring.clone(),
         max_recording_bytes: ctx
             .settings
             .get::<RecordingPrefs>(RecordingPrefs::ID)
             .max_bytes(),
+        levels,
         library: ctx.settings.get::<ScaleLibrary>(ScaleLibrary::ID).scales,
     })];
     if let Some(id) = m.capture.pending()

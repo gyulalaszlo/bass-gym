@@ -13,6 +13,7 @@ use super::accompaniment::lock_chords;
 use super::model::{Frame, Model};
 use super::msg::Msg;
 use super::prefs::BasicChordsPrefs;
+use crate::live_wave;
 use crate::timing_session::lock;
 
 /// This frame's reading, and the recording if it just arrived.
@@ -22,11 +23,18 @@ pub fn sync(m: &Model, ctx: &ExerciseCtx) -> Vec<Msg> {
     let wall_seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
+    let running = engine.session_running() && lock(&m.timing).running;
+    let view: ViewPrefs = ctx.settings.get(ViewPrefs::ID);
+    let levels = if running {
+        live_wave::fetch(engine, &m.timing, clock.now(), 1.0, view.zoom_factor())
+    } else {
+        Vec::new()
+    };
     let mut msgs = vec![Msg::Frame(Frame {
-        running: engine.session_running() && lock(&m.timing).running,
+        running,
         clock_running: clock.is_running(),
         clock_now: clock.now(),
-        view: ctx.settings.get(ViewPrefs::ID),
+        view,
         a4: ctx.settings.get::<TunerPrefs>(TunerPrefs::ID).a4,
         scoring: ctx.scoring.clone(),
         grade_mode: ctx
@@ -37,6 +45,7 @@ pub fn sync(m: &Model, ctx: &ExerciseCtx) -> Vec<Msg> {
             .settings
             .get::<RecordingPrefs>(RecordingPrefs::ID)
             .max_bytes(),
+        levels,
         wall_seed,
     })];
     if let Some(id) = m.capture.pending()

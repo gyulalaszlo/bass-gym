@@ -17,6 +17,8 @@ pub struct Theme {
     pub grades: GradeColors,
     pub table: TableTheme,
     pub timeline: TimelineTheme,
+    /// The dynamics plot (it shares the timeline's fonts, axis and margins).
+    pub dynamics: DynamicsTheme,
     pub histogram: histogram::Theme,
     /// Histogram height, and the narrowest histogram column.
     pub histogram_height: f32,
@@ -94,6 +96,21 @@ pub struct TableTheme {
 }
 
 /// The accuracy-over-time chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicsTheme {
+    pub height: f32,
+    /// Notes within this many dB of the median count as even: a shaded band.
+    pub even_db: f32,
+    pub even_band: Color32,
+    pub median: Stroke,
+    /// Plain notes as dots, accented ones as rings, and how close hovering must get.
+    pub dot_radius: f32,
+    pub accent_radius: f32,
+    pub hover_radius: f32,
+    /// Extra notes, which have no grade.
+    pub extra: Color32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineTheme {
     pub height: f32,
@@ -180,6 +197,16 @@ impl From<&Tokens> for Theme {
                 left: 36.0,
                 right: 44.0,
                 top: 22.0,
+            },
+            dynamics: DynamicsTheme {
+                height: 150.0,
+                even_db: 3.0,
+                even_band: t.cyan().gamma_multiply(0.08),
+                median: Stroke::new(1.0, t.cyan().gamma_multiply(0.7)),
+                dot_radius: 2.5,
+                accent_radius: 3.5,
+                hover_radius: 6.0,
+                extra: t.dim(),
             },
             histogram: t.into(),
             histogram_height: t.em(130.0),

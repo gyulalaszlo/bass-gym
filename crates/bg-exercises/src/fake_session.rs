@@ -1,13 +1,14 @@
 //! A made-up session for looking at the review without playing: a synthesized player
-//! with timing errors, wrong notes, a missed note and stretches of eighths, run offline
-//! through the real session logic. Set `BASS_GYM_FAKE_SESSION` to use it.
+//! with timing errors, wrong notes, a missed note, stretches of eighths and uneven
+//! dynamics, run offline through the real session logic. Set `BASS_GYM_FAKE_SESSION` to use it.
 
 use std::f32::consts::TAU;
 
-use bg_audio::{Recorder, Recording, SessionIo, SessionLogic, SessionState};
+use bg_audio::{LevelTrack, Recorder, Recording, SessionIo, SessionLogic, SessionState, TimedBin};
 use bg_core::SessionConfig;
 use bg_core::music::midi_to_freq;
 use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
+use bg_dsp::{LevelBinner, attack_level_db, levels::ATTACK_MS};
 
 use crate::timing_session::{SharedTiming, lock};
 
@@ -16,6 +17,8 @@ const STEP: f64 = 0.01;
 /// Timing errors in seconds, cycled through.
 const ERRORS: [f64; 5] = [0.004, -0.02, 0.015, -0.006, 0.042];
 const PITCHES: [i32; 6] = [28, 31, 35, 33, 40, 26];
+/// How hard each note is played, cycled through (a different length from the others).
+const GAINS: [f32; 7] = [1.0, 0.8, 1.1, 0.45, 0.9, 1.0, 0.7];
 
 /// `BASS_GYM_FAKE_SESSION=grid` leaves the results closed, to show the beat grid.
 pub fn opens_results() -> bool {
@@ -40,7 +43,8 @@ pub fn config(base: &SessionConfig) -> SessionConfig {
     }
 }
 
-fn pluck(audio: &mut Vec<f32>, start: f64, seconds: f64, freq: f32) {
+/// Adds a pluck at `gain` and returns its attack loudness.
+fn pluck(audio: &mut Vec<f32>, start: f64, seconds: f64, freq: f32, gain: f32) -> f32 {
     let first = (start.max(0.0) * SR as f64) as usize;
     let len = (seconds * SR as f64) as usize;
     if audio.len() < first + len {
@@ -52,8 +56,24 @@ fn pluck(audio: &mut Vec<f32>, start: f64, seconds: f64, freq: f32) {
         let tone: f32 = (1..5)
             .map(|h| (TAU * freq * h as f32 * t).sin() / h as f32)
             .sum();
-        audio[first + i] += 0.3 * env * tone;
+        audio[first + i] += 0.3 * gain * env * tone;
     }
+    let attack = ((ATTACK_MS / 1000.0 * SR) as usize).min(len);
+    attack_level_db(&audio[first..first + attack], SR)
+}
+
+/// The level bins of `audio`, which starts at transport time 0.
+fn levels(audio: &[f32]) -> LevelTrack {
+    let mut bins = Vec::new();
+    LevelBinner::new(SR).process(audio, &mut bins);
+    let mut track = LevelTrack::default();
+    for bin in bins {
+        track.push(TimedBin {
+            time: bin.start as f64 / SR as f64,
+            bin,
+        });
+    }
+    track
 }
 
 /// Plays the session to its end and returns the recording.
@@ -90,7 +110,9 @@ pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Reco
                     let held = len * if eighths { 0.42 } else { 0.9 };
                     logic.note_on(at, -12.0);
                     logic.note_pitch(at, freq);
-                    pluck(&mut audio, at, held + 0.03, freq);
+                    let gain = GAINS[n % GAINS.len()];
+                    let level = pluck(&mut audio, at, held + 0.03, freq, gain);
+                    logic.note_level(at, level);
                     if eighths {
                         logic.note_off(at + held, -12.0, Some(freq));
                     } else {
@@ -102,7 +124,9 @@ pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Reco
                     let (at, held) = (time + len * 0.5 + 0.008, len * 0.42);
                     logic.note_on(at, -12.0);
                     logic.note_pitch(at, freq);
-                    pluck(&mut audio, at, held + 0.03, freq);
+                    let gain = GAINS[(n + 3) % GAINS.len()] * 0.8;
+                    let level = pluck(&mut audio, at, held + 0.03, freq, gain);
+                    logic.note_level(at, level);
                     logic.note_off(at + held, -12.0, Some(freq));
                 }
             }
@@ -118,5 +142,7 @@ pub fn run(logic: &mut dyn SessionLogic, shared: &SharedTiming, a4: f32) -> Reco
         recorder.feed(chunk, SR, 0, Some(time));
     }
     recorder.sounds_mut().extend(sounds);
-    recorder.finish(now, 0.0)
+    let mut rec = recorder.finish(now, 0.0);
+    rec.levels = levels(&audio);
+    rec
 }

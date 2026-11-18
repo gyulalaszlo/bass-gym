@@ -116,11 +116,37 @@ pub struct Played {
     pub onset: f64,
     pub offset: Option<f64>,
     pub peak_db: f32,
+    /// Attack loudness in dBFS (`bg_dsp::attack_level_db`), once ~60 ms were heard.
+    pub level_db: Option<f32>,
     pub freq: Option<f32>,
     /// Chord-compatibility score, when harmony is judged and the pitch is known.
     pub harmony: Option<f32>,
     /// Index of the matched expected note, `None` for an extra note.
     pub matched: Option<usize>,
+}
+
+impl Played {
+    /// The attack loudness, or the peak for a note measured before levels existed.
+    pub fn loudness_db(&self) -> f32 {
+        self.level_db.unwrap_or(self.peak_db)
+    }
+
+    /// The attack loudness in dB above (+) or below the session's `reference`.
+    pub fn relative_db(&self, reference: f32) -> Option<f32> {
+        self.level_db.map(|l| l - reference)
+    }
+}
+
+/// A played note's loudness for the dynamics plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteLevel {
+    /// Onset, in seconds from the session start (like `BarStats.start`).
+    pub time: f64,
+    /// Relative to the median, in dB.
+    pub rel_db: f32,
+    pub accent: bool,
+    /// `None` for an extra note or one not graded yet.
+    pub grade: Option<Grade>,
 }
 
 /// String noise the detector told apart from notes: never graded, kept for review.
@@ -295,6 +321,7 @@ impl Matcher {
             onset,
             offset: None,
             peak_db,
+            level_db: None,
             freq: None,
             harmony: None,
             matched: best.map(|b| b.0),
@@ -312,6 +339,35 @@ impl Matcher {
             self.regrade(i);
         }
         idx
+    }
+
+    /// Sets the attack loudness of the played note starting at `onset`: the nearest of
+    /// the last few within 5 ms, since the level can arrive after the next onset.
+    pub fn on_level(&mut self, onset: f64, level_db: f32) {
+        let n = self.played.len();
+        if let Some(p) = self.played[n.saturating_sub(4)..]
+            .iter_mut()
+            .filter(|p| (p.onset - onset).abs() < 0.005)
+            .min_by(|a, b| (a.onset - onset).abs().total_cmp(&(b.onset - onset).abs()))
+        {
+            p.level_db = Some(level_db);
+        }
+    }
+
+    /// The median attack loudness of the notes played so far: what a note's relative
+    /// level ([`Played::relative_db`]) is measured from.
+    pub fn level_reference(&self) -> Option<f32> {
+        let mut v: Vec<f32> = self.played.iter().filter_map(|p| p.level_db).collect();
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        let n = v.len();
+        Some(if n % 2 == 1 {
+            v[n / 2]
+        } else {
+            (v[n / 2 - 1] + v[n / 2]) / 2.0
+        })
     }
 
     /// Completes a played note with its end time, final peak level and (optional) pitch.
@@ -471,7 +527,7 @@ impl Matcher {
                 s.length_ratios.push(r);
             }
             if let Some(p) = o.played {
-                let db = self.played[p].peak_db;
+                let db = self.played[p].loudness_db();
                 if e.accent {
                     s.accent_levels_db.push(db)
                 } else {
@@ -483,6 +539,23 @@ impl Matcher {
             }
         }
         s.extra = self.played.iter().filter(|p| p.matched.is_none()).count();
+        if let (Some(reference), Some(first)) = (self.level_reference(), self.bars.first()) {
+            s.level_reference_db = Some(reference);
+            s.note_levels = self
+                .played
+                .iter()
+                .filter_map(|p| {
+                    let rel_db = p.relative_db(reference)?;
+                    let target = p.matched.and_then(|i| self.expected.get(i));
+                    Some(NoteLevel {
+                        time: p.onset - first.start,
+                        rel_db,
+                        accent: target.is_some_and(|e| e.accent),
+                        grade: p.matched.and_then(|i| self.outcomes.get(i)?.grade),
+                    })
+                })
+                .collect();
+        }
         // Extra notes count for harmony too when their pitch was judged, so playing
         // freely over the chords (without targets) still has harmony statistics.
         if self.harmony_enabled {
@@ -564,8 +637,13 @@ pub struct SessionStats {
     pub extra: usize,
     pub timing_ms: Vec<f32>,
     pub length_ratios: Vec<f32>,
+    /// Loudness of matched notes ([`Played::loudness_db`]), plain and accented.
     pub levels_db: Vec<f32>,
     pub accent_levels_db: Vec<f32>,
+    /// The median loudness ([`Matcher::level_reference`]) and every played note's
+    /// loudness relative to it, extras included.
+    pub level_reference_db: Option<f32>,
+    pub note_levels: Vec<NoteLevel>,
     pub per_tempo: Vec<TempoStats>,
     /// Played notes by chord compatibility: [chord tone, passing, clash, pitch unknown].
     /// Extra notes count when their pitch was judged; "unknown" covers matched notes only.
@@ -782,5 +860,47 @@ mod tests {
         assert_eq!(m.played[0].matched, None);
         assert_eq!(m.played[1].matched, Some(1));
         assert_eq!(m.outcomes[1].grade, Some(Grade::Ok)); // -20ms
+    }
+
+    #[test]
+    fn levels_find_their_note_even_after_the_next_onset() {
+        let (mut m, _) = setup();
+        let a = m.on_onset(0.0, -10.0);
+        m.on_offset(a, 0.02, -10.0, None);
+        let b = m.on_onset(0.5, -10.0);
+        // `a` was cut short: its level arrives at `b`'s onset, with a little drift.
+        m.on_level(0.0004, -20.0);
+        m.on_level(0.5, -14.0);
+        m.on_level(3.0, -1.0); // No note there.
+        assert_eq!(m.played[a].level_db, Some(-20.0));
+        assert_eq!(m.played[b].level_db, Some(-14.0));
+        assert_eq!(m.level_reference(), Some(-17.0));
+        assert_eq!(m.played[b].relative_db(-17.0), Some(3.0));
+        assert_eq!(m.played[b].loudness_db(), -14.0);
+    }
+
+    #[test]
+    fn stats_list_note_levels_against_the_median() {
+        let (mut m, _) = setup();
+        for (i, level) in [-20.0, -14.0, -26.0].into_iter().enumerate() {
+            let t = i as f64 * 0.5;
+            let p = m.on_onset(t, -6.0);
+            m.on_offset(p, t + 0.45, -6.0, None);
+            m.on_level(t, level);
+        }
+        m.on_onset(0.25, -6.0); // An extra note without a level yet.
+        m.update(2.0);
+        let s = m.stats();
+        assert_eq!(s.level_reference_db, Some(-20.0));
+        let rel: Vec<f32> = s.note_levels.iter().map(|n| n.rel_db).collect();
+        assert_eq!(rel, [0.0, 6.0, -6.0]);
+        assert_eq!(s.note_levels[1].time, 0.5);
+        assert_eq!(s.levels_db.len() + s.accent_levels_db.len(), 3);
+        assert!(
+            s.levels_db
+                .iter()
+                .chain(&s.accent_levels_db)
+                .any(|&l| l == -26.0)
+        );
     }
 }

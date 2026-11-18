@@ -22,6 +22,7 @@ All of this is in `crates/bg-audio/src/` unless noted.
 | Output -> UI (old voices, freed off-thread) | rtrb `Garbage` | 64 |
 | UI -> worker | `std::sync::mpsc` `WorkerCmd` | unbounded |
 | Worker -> UI | `Arc<Mutex>` tuner / meter, `AtomicBool` session_running | |
+| Worker -> UI (live levels) | `Arc<Mutex<LevelTrack>>`, copied out by `engine.live_levels` | whole session |
 | Session -> UI | `Arc<Mutex<TimingShared>>`, `Arc<Mutex<ChordShared>>` | |
 | Clock | Seqlock of atomics, written by the output callback | |
 
@@ -59,9 +60,10 @@ pub(crate) struct InChunk { pub frames: u32, pub time: Option<f64>, pub dropped:
    and snaps on jumps of 50 ms or more.
 3. Pop samples into `buf` and advance `consumed`.
 4. `a.history.extend(&buf)`. `History` is a 2 s ring addressed by absolute sample index.
-5. Update the meter, run the tuner, then `detector.process`.
+5. Update the meter, run the tuner, then `detector.process` and the `LevelBinner`.
 6. Convert sample indices with `t(sample) = offset + sample / sr - latency`.
-7. Call the session's `note_on`, `note_off` and `note_pitch`.
+7. While recording, push the level bins (see Input levels).
+8. Call the session's `note_on`, `note_off`, `note_pitch` and `note_level`.
 
 `bg_dsp::filter::History` is a separate type used by the tuner. The tap in step 4 sees
 raw, unfiltered mono audio.
@@ -145,6 +147,7 @@ pub trait SessionLogic: Send {
     fn note_on(&mut self, time: f64, level_db: f32);
     fn note_pitch(&mut self, onset: f64, freq: f32) { .. }
     fn note_off(&mut self, time: f64, peak_db: f32, freq: Option<f32>);
+    fn note_level(&mut self, onset: f64, level_db: f32) { .. }
     fn stop(&mut self, io: &mut SessionIo) { io.silence(); }
 }
 ```
@@ -185,6 +188,24 @@ reopen the devices.
   sounds past the stop time and cuts notes short.
 - `end_session` handles all three end paths and publishes before `session_running` goes
   false. `shared.running` can fall earlier, so exercises poll every frame.
+
+## Input levels (`levels.rs`, `bg-dsp/src/levels.rs`)
+
+What the spectral waveform and the notes' loudness come from.
+
+- `LevelBinner` cuts the raw input into 5 ms `LevelBin { start, peak, low, mid, high }`:
+  the sample peak and the RMS below 250 Hz, 250 Hz-1.5 kHz and above 1.5 kHz (biquads).
+- While a recorded session runs, the worker pushes them as `TimedBin { time, bin }`
+  (same `t(sample)` as notes) into `WorkerShared.levels`, cleared on a recorded
+  `Start`. `end_session` moves the track into `Recording.levels`, which keeps it whole
+  even where the audio was overwritten. A track is ~9 MB per half hour.
+- `engine.live_levels(from, to, &mut out)` copies a range out, so the UI never paints
+  under the lock. `LevelTrack::push` keeps times sorted across offset snaps.
+- **Note loudness:** `attack_level_db` is the highest 25 ms RMS (a period of low E) in
+  the first 60 ms (`ATTACK_MS`) after the onset. `NoteLevels` measures it from
+  `History` once that much is in, or at the next onset if that comes first, so
+  `SessionLogic::note_level` can arrive after the note's `note_off`. The offline tests
+  use the same `NoteLevels`.
 
 ## Replay (`replay.rs`)
 

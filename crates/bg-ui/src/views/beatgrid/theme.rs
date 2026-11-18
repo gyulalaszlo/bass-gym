@@ -12,6 +12,7 @@ pub struct Theme {
     pub bar: BarTheme,
     pub chord: ChordTheme,
     pub note: NoteTheme,
+    pub wave: WaveTheme,
     /// The now line and its triangle.
     pub now: Color32,
     pub metrics: Metrics,
@@ -41,6 +42,8 @@ pub struct Metrics {
     pub accent_height: f32,
     /// Length of the bracket ends of a played note.
     pub bracket_tick: f32,
+    /// Between the grid and the waveform.
+    pub wave_gap: f32,
 }
 
 /// Bar lines, beat and step lines, and the header of each bar.
@@ -86,6 +89,28 @@ pub struct NoteTheme {
     pub extra: Color32,
 }
 
+/// The waveform strip and the notes' loudness marks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaveTheme {
+    pub bg: Color32,
+    pub frame: Stroke,
+    /// Colours of the low, mid and high bands. Grade colours are left out, since the
+    /// loudness marks use them.
+    pub bands: [Color32; 3],
+    /// How strongly sample peaks show behind the RMS body.
+    pub peak_alpha: f32,
+    /// The dB guide lines.
+    pub guide: Color32,
+    /// A note's loudness mark on the waveform: its thickness and least length.
+    pub tick_width: f32,
+    pub tick_min_len: f32,
+    /// A note's loudness meter beside its bracket: width, gap to the bracket and the
+    /// colour of its empty part.
+    pub meter_width: f32,
+    pub meter_gap: f32,
+    pub meter_track: Color32,
+}
+
 impl Theme {
     pub fn new(t: &Tokens) -> Self {
         Self {
@@ -118,6 +143,18 @@ impl Theme {
                 grades: GradeColors::new(t),
                 extra: t.red(),
             },
+            wave: WaveTheme {
+                bg: t.bg(),
+                frame: Stroke::new(1.0, t.grid()),
+                bands: [t.cyan(), t.amber(), t.text()],
+                peak_alpha: 0.35,
+                guide: t.grid().gamma_multiply(0.6),
+                tick_width: 3.0,
+                tick_min_len: 6.0,
+                meter_width: 4.0,
+                meter_gap: 3.0,
+                meter_track: t.grid(),
+            },
             now: t.magenta(),
             metrics: Metrics::new(t),
             score: t.into(),
@@ -145,6 +182,7 @@ impl Metrics {
             note_height: 20.0,
             accent_height: 30.0,
             bracket_tick: 6.0,
+            wave_gap: t.em(4.0),
         }
     }
 }

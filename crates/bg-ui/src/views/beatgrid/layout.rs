@@ -6,6 +6,7 @@
 use egui::{Rect, Vec2, vec2};
 
 use super::{Metrics, Props};
+use crate::view::WavePosition;
 use crate::widgets::time_axis::TimeAxis;
 
 /// Generated from `beatgrid.layout.xml`.
@@ -26,6 +27,8 @@ pub struct Layout {
     pub t1: f64,
     /// The chord band, if there are chords.
     pub chord_band: Option<Rect>,
+    /// The waveform strip, above or below the grid, if shown.
+    pub wave: Option<Rect>,
     /// The note lane: top, bottom and middle.
     pub lane_top: f32,
     pub lane_bottom: f32,
@@ -34,7 +37,26 @@ pub struct Layout {
 
 /// The size the grid wants at `width`.
 pub fn size(props: &Props, m: &Metrics, width: f32) -> Vec2 {
-    vec2(width, grid_height(props, m) + score_height(props))
+    vec2(
+        width,
+        grid_height(props, m) + score_height(props) + wave_height(props, m),
+    )
+}
+
+/// Where the waveform strip goes, if it's shown.
+fn wave_position(props: &Props) -> Option<WavePosition> {
+    props
+        .wave
+        .filter(|w| w.prefs.show)
+        .map(|w| w.prefs.position)
+}
+
+/// The waveform strip and its gap from the grid.
+fn wave_height(props: &Props, m: &Metrics) -> f32 {
+    match (wave_position(props), props.wave) {
+        (Some(_), Some(w)) => w.prefs.height + m.wave_gap,
+        _ => 0.0,
+    }
 }
 
 /// The grid: header, chord band (if any), note lane and footer.
@@ -54,15 +76,20 @@ fn score_height(props: &Props) -> f32 {
     props.score.map_or(0.0, |s| s.layout().height())
 }
 
-/// The length of the bar playing at `props.now` (or the first bar), in seconds.
-fn bar_len(props: &Props) -> f64 {
-    props
-        .bars
-        .iter()
+/// The length of the bar playing at `now` (or the first bar), in seconds.
+fn bar_len(bars: &[bg_core::BarPlan], now: f64) -> f64 {
+    bars.iter()
         .rev()
-        .find(|b| b.start <= props.now)
-        .or(props.bars.first())
+        .find(|b| b.start <= now)
+        .or(bars.first())
         .map_or(2.0, |b| b.duration)
+}
+
+/// The visible time span `(t0, t1)`: `behind` and `ahead` bars of the bar at `now`,
+/// divided by `zoom`. Exposed so owners can fetch only the data in view.
+pub fn span(bars: &[bg_core::BarPlan], now: f64, behind: f64, ahead: f64, zoom: f64) -> (f64, f64) {
+    let bar_len = bar_len(bars, now);
+    (now - behind * bar_len / zoom, now + ahead * bar_len / zoom)
 }
 
 /// What `beatgrid.layout.xml` reads.
@@ -79,15 +106,22 @@ fn inputs(props: &Props, m: &Metrics) -> BeatgridInputs {
         // So the lane starts below the header and band, as without the band's inset.
         band_gap: m.header + m.chord_band - m.chord_band_top - band_height,
         footer: m.footer,
+        wave_above: wave_position(props) == Some(WavePosition::AboveGrid),
+        wave_below: wave_position(props) == Some(WavePosition::BelowGrid),
+        wave_height: props.wave.map_or(0.0, |w| w.prefs.height),
+        wave_gap: m.wave_gap,
     }
 }
 
 pub fn layout(props: &Props, m: &Metrics, rect: Rect) -> Layout {
     let slots = xml::layout(rect, &inputs(props, m));
-    let bar_len = bar_len(props);
-    let behind = props.bars_behind * bar_len / props.zoom;
-    let ahead = props.bars_ahead * bar_len / props.zoom;
-    let (t0, t1) = (props.now - behind, props.now + ahead);
+    let (t0, t1) = span(
+        props.bars,
+        props.now,
+        props.bars_behind,
+        props.bars_ahead,
+        props.zoom,
+    );
     let (grid, lane) = (slots.grid, slots.lane);
     Layout {
         staff: slots.staff,
@@ -96,17 +130,37 @@ pub fn layout(props: &Props, m: &Metrics, rect: Rect) -> Layout {
         t0,
         t1,
         chord_band: slots.chord_band,
+        wave: slots.wave_top.or(slots.wave_bottom),
         lane_top: lane.top(),
         lane_bottom: lane.bottom(),
         mid: lane.center().y,
     }
 }
 
+/// The played note under `pos`, if it's over the note lane or the waveform: the latest
+/// one sounding at that time.
+pub fn note_at(props: &Props, l: &Layout, pos: egui::Pos2) -> Option<usize> {
+    let over_lane =
+        (l.lane_top..=l.lane_bottom).contains(&pos.y) && l.grid.x_range().contains(pos.x);
+    let over_wave = l.wave.is_some_and(|w| w.contains(pos));
+    if !(over_lane || over_wave) {
+        return None;
+    }
+    let t = l.axis.t(pos.x);
+    // A little slack, so short notes can be hovered.
+    let slack = 3.0 / l.axis.pps().max(1e-9);
+    props.matcher.played.iter().rposition(|p| {
+        let end = p.offset.unwrap_or(props.now).max(p.onset);
+        p.onset - slack <= t && t <= end + slack && p.onset <= props.now
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::theme::Tokens;
-    use crate::views::beatgrid::LiveScore;
+    use crate::view::{WavePosition, WavePrefs};
+    use crate::views::beatgrid::{LiveScore, LiveWave};
     use bg_core::{BarPlan, Matcher};
     use egui::pos2;
 
@@ -122,6 +176,7 @@ mod tests {
             score: None,
             lane_height: 102.0,
             zoom: 1.0,
+            wave: None,
         }
     }
 
@@ -217,5 +272,67 @@ mod tests {
         let l = layout(&p, &metrics(), full);
         assert_eq!(l.staff.map(|s| s.height()), Some(h));
         assert_eq!((l.grid.top(), l.grid.height()), (h, 150.0));
+    }
+
+    #[test]
+    fn the_wave_goes_above_or_below_the_grid() {
+        let matcher = Matcher::default();
+        let mut prefs = WavePrefs {
+            height: 40.0,
+            ..WavePrefs::default()
+        };
+        let m = metrics();
+        for position in [WavePosition::AboveGrid, WavePosition::BelowGrid] {
+            prefs.position = position;
+            let p = Props {
+                wave: Some(LiveWave {
+                    bins: &[],
+                    prefs: &prefs,
+                }),
+                ..props(&[], &matcher)
+            };
+            let sz = size(&p, &m, 300.0);
+            assert_eq!(sz.y, 150.0 + 40.0 + m.wave_gap);
+            let l = layout(&p, &m, Rect::from_min_size(pos2(0.0, 0.0), sz));
+            let wave = l.wave.unwrap();
+            assert_eq!(wave.height(), 40.0);
+            assert_eq!(l.grid.height(), 150.0);
+            if position == WavePosition::AboveGrid {
+                assert_eq!((wave.top(), l.grid.top()), (0.0, 40.0 + m.wave_gap));
+            } else {
+                assert_eq!((l.grid.top(), wave.bottom()), (0.0, sz.y));
+            }
+        }
+        // Hidden: no strip, but the notes' meters can still use the scale.
+        prefs.show = false;
+        let p = Props {
+            wave: Some(LiveWave {
+                bins: &[],
+                prefs: &prefs,
+            }),
+            ..props(&[], &matcher)
+        };
+        assert_eq!(size(&p, &m, 300.0).y, 150.0);
+        assert_eq!(layout(&p, &m, rect()).wave, None);
+    }
+
+    #[test]
+    fn span_follows_the_bar_at_now() {
+        assert_eq!(span(&[], 10.0, 1.0, 2.0, 2.0), (9.0, 12.0));
+    }
+
+    #[test]
+    fn hovering_finds_the_note_sounding_there() {
+        let mut matcher = Matcher::default();
+        matcher.on_onset(9.0, -10.0);
+        matcher.on_offset(0, 9.2, -10.0, None);
+        matcher.on_onset(9.5, -10.0);
+        let p = props(&[], &matcher);
+        let l = layout(&p, &metrics(), rect());
+        let at = |t: f64, y: f32| note_at(&p, &l, pos2(l.axis.x(t), y));
+        assert_eq!(at(9.1, l.mid), Some(0));
+        assert_eq!(at(9.35, l.mid), None); // Between them, past the slack.
+        assert_eq!(at(9.8, l.mid), Some(1)); // Still sounding.
+        assert_eq!(at(9.1, 1.0), None); // Over the header.
     }
 }

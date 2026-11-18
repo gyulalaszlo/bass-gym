@@ -4,7 +4,7 @@
 
 use bg_ui::egui::Ui;
 use bg_ui::kit::{self, Emit};
-use bg_ui::views::beatgrid::{self, Beatgrid, LiveScore};
+use bg_ui::views::beatgrid::{self, Beatgrid, LiveScore, LiveWave};
 use bg_ui::views::neck::{self, Neck};
 use bg_ui::views::performance::{self, PerformanceStrip};
 use bg_ui::widgets::session_panel::{self, SessionPanel};
@@ -65,6 +65,10 @@ pub fn live(p: &props::Main, theme: &Theme, ui: &mut Ui) {
             LANE_HEIGHT_NOTES
         },
         zoom: p.prefs.zoom_factor(),
+        wave: Some(LiveWave {
+            bins: p.wave_bins,
+            prefs: &p.prefs.wave,
+        }),
     };
     kit::show::<Beatgrid>(ui, "grid", &grid, &theme.grid);
     if p.running {

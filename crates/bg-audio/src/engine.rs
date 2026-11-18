@@ -14,6 +14,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::clock::Clock;
 use crate::config::{AnalysisConfig, AudioConfig, SoundConfig};
+use crate::levels::TimedBin;
 use crate::output::{ControlMsg, Garbage, OutMsg, OutputState};
 
 type OutputParts = (
@@ -253,6 +254,15 @@ impl AudioEngine {
             slot.take().map(|(_, r)| r)
         } else {
             None
+        }
+    }
+
+    /// Copies the running recorded session's level bins in `from..to` into `out`
+    /// (replacing what's there), so the caller paints without holding the lock.
+    pub fn live_levels(&self, from: f64, to: f64, out: &mut Vec<TimedBin>) {
+        out.clear();
+        if let Ok(levels) = self.shared.levels.lock() {
+            out.extend_from_slice(levels.slice(from, to));
         }
     }
 

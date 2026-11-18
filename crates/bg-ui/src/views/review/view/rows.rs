@@ -16,8 +16,14 @@ use crate::views::marker_editor::paint_marker;
 use crate::views::review::theme::Theme;
 use crate::views::review::{Msg, RecordingPeaks, click_start};
 use crate::widgets::score::{Lead, ScoreView, lead_width};
+use crate::widgets::spectral::{self, SpectralStyle};
 use crate::widgets::time_axis::TimeAxis;
 use crate::widgets::waveform::{self, WaveStyle};
+
+/// A painter clipped to `rect` as well as to wherever `p` was already clipped.
+fn clipped(p: &Painter, rect: Rect) -> Painter {
+    p.with_clip_rect(p.clip_rect().intersect(rect))
+}
 
 pub fn rows(p: &Props, theme: &Theme, ui: &mut Ui, playhead: Option<f64>, out: &mut Emit<Msg>) {
     let r = p.review;
@@ -147,14 +153,28 @@ fn paint_wave(
     painter.rect_filled(wave, rounding, theme.wave_bg);
     painter.rect_stroke(wave, rounding, theme.wave_frame, StrokeKind::Inside);
     let rec = &r.input.recording;
-    if rec.has_audio() {
+    let p_wave = clipped(painter, wave);
+    let style = SpectralStyle {
+        scale: p.wave.scale(),
+        shape: p.wave.shape,
+        bands: theme.bands,
+        peak_alpha: theme.peak_alpha,
+        guide: theme.guide,
+    };
+    let spectral = !rec.levels.is_empty();
+    if spectral {
+        spectral::paint(&p_wave, wave, axis, rec.levels.slice(from, to), &style);
+    } else if rec.has_audio() {
+        // A recording without level bins (made by hand, as in tests).
         let style = WaveStyle {
             log: r.log,
             color: theme.wave,
         };
         waveform::paint(painter, wave, axis, &RecordingPeaks(rec), style);
+    }
+    if rec.has_audio() {
         paint_missing_audio(painter, p, theme, wave, axis, (from, to));
-    } else {
+    } else if !spectral {
         label(painter, theme, wave, "NO AUDIO RECORDED");
     }
     for m in &r.overlays {
@@ -165,6 +185,22 @@ fn paint_wave(
     }
     for m in r.markers.iter().filter(|m| (from..to).contains(&m.time)) {
         paint_marker(painter, &theme.editor.marker, axis, m, row, wave);
+    }
+    // Over the note markers, which would hide them.
+    if spectral && p.wave.level_ticks {
+        let m = &r.input.matcher;
+        let notes = m
+            .played
+            .iter()
+            .filter(|pl| (from..to).contains(&pl.onset))
+            .filter_map(|pl| {
+                let colour = pl
+                    .matched
+                    .and_then(|i| m.outcomes.get(i)?.grade)
+                    .map_or(theme.extra, |g| theme.grades.get(g));
+                Some((pl.onset, pl.level_db?, colour))
+            });
+        spectral::paint_ticks(&p_wave, wave, axis, &style, theme.ticks, notes);
     }
 }
 

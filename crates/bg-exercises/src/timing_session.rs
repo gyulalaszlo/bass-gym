@@ -268,6 +268,12 @@ impl SessionLogic for TimingSession {
         }
     }
 
+    fn note_level(&mut self, onset: f64, level_db: f32) {
+        if onset >= self.scoring_from {
+            lock(&self.shared).matcher.on_level(onset, level_db);
+        }
+    }
+
     fn note_noise(&mut self, start: f64, end: f64, peak_db: f32) {
         if start >= self.scoring_from {
             lock(&self.shared).matcher.noise.push(Noise {

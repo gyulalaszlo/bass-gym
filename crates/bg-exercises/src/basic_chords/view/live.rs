@@ -3,7 +3,7 @@
 
 use bg_ui::egui::Ui;
 use bg_ui::kit;
-use bg_ui::views::beatgrid::{self, Beatgrid, LiveScore};
+use bg_ui::views::beatgrid::{self, Beatgrid, LiveScore, LiveWave};
 use bg_ui::views::keyboard::{self, Keyboard};
 use bg_ui::views::performance::{self, PerformanceStrip};
 
@@ -68,6 +68,10 @@ pub fn live(p: &props::Live, theme: &Theme, ui: &mut Ui) {
         }),
         lane_height: LANE_HEIGHT,
         zoom: p.prefs.zoom_factor(),
+        wave: Some(LiveWave {
+            bins: p.wave_bins,
+            prefs: &p.prefs.wave,
+        }),
     };
     kit::show::<Beatgrid>(ui, "grid", &grid, &theme.grid);
     if p.running {

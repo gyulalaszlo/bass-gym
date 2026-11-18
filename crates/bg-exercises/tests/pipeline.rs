@@ -7,12 +7,17 @@ use bg_audio::{Recorder, SessionIo, SessionLogic, SessionState, Slot};
 use bg_core::scoring::{mean, std_dev};
 use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
 use bg_core::{Grade, Planner, ScoringThresholds, SessionConfig};
-use bg_dsp::{NoteDetector, NoteDetectorConfig, NoteEvent};
+use bg_dsp::{NoteDetector, NoteDetectorConfig, NoteEvent, NoteLevels};
 use bg_exercises::timing_session::{SharedTiming, TimingSession, lock};
 
 const SR: f32 = 48_000.0;
 
 fn pluck(out: &mut [f32], start: f64, dur: f64, freq: f32) {
+    pluck_at(out, start, dur, freq, 1.0);
+}
+
+/// A pluck at `gain` times the usual level.
+fn pluck_at(out: &mut [f32], start: f64, dur: f64, freq: f32, gain: f32) {
     let s0 = (start * SR as f64) as usize;
     let mut seed = s0 as u32 | 1;
     let len = ((dur + 0.03) * SR as f64) as usize;
@@ -30,7 +35,7 @@ fn pluck(out: &mut [f32], start: f64, dur: f64, freq: f32) {
             .sum();
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let click = ((seed >> 8) as f32 / (1 << 24) as f32 - 0.5) * (-t / 0.0015).exp() * 0.3;
-        out[s0 + i] += 0.4 * (env * tone + click);
+        out[s0 + i] += 0.4 * gain * (env * tone + click);
     }
 }
 
@@ -288,4 +293,72 @@ fn a_recorded_session_logs_its_click() {
     session.tick(&mut SessionIo::offline_logged(0.0, 0.0, &mut log));
     assert!(log.iter().any(|s| s.slot == Slot::Click));
     assert!(log.iter().all(|s| !s.delivered)); // Nothing to play it on.
+}
+
+#[test]
+fn each_note_gets_its_attack_loudness() {
+    let cfg = SessionConfig {
+        tempo: 120.0,
+        count_in_bars: 0,
+        groove: bg_core::groove::builtin_grooves(Default::default())[1].clone(),
+        ..Default::default()
+    };
+    let mut planner = Planner::new(cfg.clone(), 0.3);
+    let times: Vec<(f64, f64)> = planner
+        .next_bar(&())
+        .unwrap()
+        .notes
+        .iter()
+        .map(|n| (n.time, n.len))
+        .collect();
+    let shared = SharedTiming::default();
+    let mut session = TimingSession::new(cfg, ScoringThresholds::default(), shared.clone());
+    session.start(&mut SessionIo::offline(0.0, 0.0));
+    // Loud and soft eighths in turn: 6 dB apart.
+    let gains = [1.0, 0.5];
+    let mut audio = vec![0.0f32; ((times.last().unwrap().0 + 1.0) * SR as f64) as usize];
+    for (i, &(time, len)) in times.iter().enumerate() {
+        pluck_at(&mut audio, time, len * 0.85, 41.2, gains[i % 2]);
+    }
+    // Like the audio worker: levels from the input, sent once the attack was heard.
+    let mut detector = NoteDetector::new(SR, NoteDetectorConfig::default());
+    let mut levels = NoteLevels::new(SR);
+    let read = |from: u64, to: u64| audio.get(from as usize..to as usize).map(<[f32]>::to_vec);
+    let t = |sample: u64| sample as f64 / SR as f64;
+    let mut events = Vec::new();
+    for (i, chunk) in audio.chunks(256).enumerate() {
+        events.clear();
+        detector.process(chunk, &mut events);
+        for ev in &events {
+            match *ev {
+                NoteEvent::On { sample, level_db } => {
+                    if let Some((onset, db)) = levels.on_onset(sample, &read) {
+                        session.note_level(t(onset), db);
+                    }
+                    session.note_on(t(sample), level_db);
+                }
+                NoteEvent::Off { sample, peak_db } => {
+                    session.note_off(t(sample), peak_db, Some(41.2))
+                }
+                NoteEvent::Noise { .. } => {}
+            }
+        }
+        let consumed = ((i + 1) * 256) as u64;
+        if let Some((onset, db)) = levels.ready(consumed, &read) {
+            session.note_level(t(onset), db);
+        }
+        session.tick(&mut SessionIo::offline(t(consumed), 0.0));
+    }
+    let s = lock(&shared);
+    let played = &s.matcher.played;
+    assert_eq!(played.len(), times.len());
+    let reference = s.matcher.level_reference().unwrap();
+    for (i, p) in played.iter().enumerate() {
+        let rel = p
+            .relative_db(reference)
+            .unwrap_or_else(|| panic!("note {i} has no level"));
+        // The median sits between the two, so loud notes are ~+3 dB, soft ones ~-3 dB.
+        let want = if i % 2 == 0 { 3.0 } else { -3.0 };
+        assert!((rel - want).abs() < 1.0, "note {i}: {rel} dB, want {want}");
+    }
 }

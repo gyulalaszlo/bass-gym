@@ -2,9 +2,11 @@
 //! detection for timing evaluation.
 
 pub mod filter;
+pub mod levels;
 pub mod notes;
 pub mod pitch;
 
+pub use levels::{LevelBin, LevelBinner, NoteLevels, attack_level_db};
 pub use notes::{NoteDetector, NoteDetectorConfig, NoteEvent};
 pub use pitch::{PitchReading, PitchTracker, detect};
 

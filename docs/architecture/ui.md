@@ -130,6 +130,7 @@ pub struct Props<'a> {
     pub steps_per_beat: u32, pub bars_behind: f64, pub bars_ahead: f64,
     pub chords: &'a [(f64, f64, String)], pub score: Option<LiveScore<'a>>,
     pub lane_height: f32, pub zoom: f64,
+    pub wave: Option<LiveWave<'a>>,   // { bins: &[TimedBin], prefs: &WavePrefs }
 }
 ```
 
@@ -152,20 +153,33 @@ grid doesn't jump. A sounding note appears once its pitch arrives.
 `ViewPrefs.show_score` and `.score_size` set it, in the Display preferences. The
 Results score has its own `.results_score_size`.
 
+`wave` adds the input's spectral waveform (`widgets/spectral.rs`) in a strip above the
+grid (below the score) or below it, `ViewPrefs.wave.position` and `.height`, through the
+`wave_top` / `wave_bottom` slots; all of `WavePrefs` is set in the Display preferences'
+Waveform section. It shows only if `prefs.show`; the loudness meters by
+the brackets (`level_meters`) work without it. With `level_ticks` each note's
+`level_db` is marked on it in the note's grade colour, across its attack. Hovering a
+played note shows its relative level (`layout::note_at`, `level_text`). The exercises
+fill `bins` through `live_wave.rs`: while running, `sync` copies the bins behind now
+(`beatgrid::span`) with `engine.live_levels` into `Frame.levels`; afterwards they come
+from `Recording.levels`; before a session there are none.
+
 `bar_len` is the duration of the current bar. Nothing scrolls: everything repaints from
 `now` with `x_now` fixed, and the exercise calls `request_repaint()` while running.
 After a session `now = last_time(...)`, and before one a `preview()` is shown.
 
 Draw order (`paint.rs`, one function per step):
-1. The live score, if shown. Then the grid's background and frame.
+1. The live score, if shown, and the waveform strip, if shown (background, waveform,
+   loudness ticks, frame, now line). Then the grid's background and frame.
 2. Per visible bar: count-in fill, bar number and BPM, "CLICK OFF" band if muted, solid
    bar line.
 3. Dashed beat and sub-step lines. These are the grid, not expected notes.
 4. Chord band, when `chords` isn't empty.
 5. Expected notes as rectangles (height 20, or 30 if accented). Undecided: `text`
    outline, `cyan` while active. Decided: grade colour at 0.18 fill plus a stroke.
-6. Played notes as brackets in their grade colour, with a timing-error line. Extra notes
-   sit in a lane above, in red. In `Separate` mode a harmony dot appears above the note.
+6. Played notes as brackets in their grade colour, with a timing-error line and, with
+   `level_meters`, a loudness meter left of the bracket. Extra notes sit in a lane
+   above, in red. In `Separate` mode a harmony dot appears above the note.
 7. Magenta now line with a triangle.
 
 Culling relies on time-sorted vectors.
@@ -192,7 +206,13 @@ targets fill the beat grid's chord band with note names, so the lane is 108 tall
   `theme::apply`. `Draw::glyph` places glyphs by their baseline, since SMuFL fonts have
   extreme line metrics; font size is four staff spaces.
 - `widgets/waveform.rs` paints any `PeakSource` with auto vertical zoom and an optional
-  log scale.
+  log scale. The marker editor uses it.
+- `widgets/spectral.rs` paints `TimedBin`s on a fixed dB scale (`view.rs::DbScale`, from
+  `WavePrefs.top_db` / `range_db`: 0 dBFS and 48 dB by default), never zoomed to fit, so
+  a loudness has the same height all session. Per 1 pt column: the sample peak faint,
+  the band RMS solid, coloured by the weighted band shares (low cyan, mid amber, high
+  text: grade colours are left for the ticks). `WaveShape` is Mirrored or FromBaseline,
+  with dB guides every 12 dB. `paint_ticks` marks notes' attack loudness on it.
 - `views/marker_editor/` is a generic tier-2 component: it takes a `PeakSource`,
   read-only overlays, the owner's `Marker`s, a snap function and a `new_marker` factory,
   and holds no session types. `add_remove: false` fixes the marker set, for loop points.
@@ -222,7 +242,9 @@ targets fill the beat grid's chord band with note names, so the lane is 108 tall
 - `modal_open` keeps the toolbar's Space-to-start from firing while it's open.
 - `results_dialog(ctx, &theme.dialog, open, title, tab, add)` is the modal container.
   The `Stats` view (`results::Props { stats, thresholds, tables }`) draws summary
-  groups, `accuracy_timeline` (`timeline.rs`), three `views::histogram`s, the grade and
+  groups, `accuracy_timeline` (`timeline.rs`), `dynamics_timeline` (`dynamics.rs`: each
+  note's ± dB from the median over time, ±12 dB, a ±3 dB band, accents as rings), three
+  `views::histogram`s, the grade and
   tempo tables, and an exercise-specific `tables` callback. `block(ui, theme, ..)`
   captions an exercise's table. All of it reads `results::Theme`.
 - It's called from each exercise's `view/results.rs`. Basic chords' closure adds "Per
@@ -261,6 +283,9 @@ Files:
 - "Back to score" sets `reveal` to the editor view's centre; `rows` scrolls that row
   into view and sends `Revealed`. A short last row keeps the scale of full rows. Rows
   are culled with `is_rect_visible`.
+- The rows' waveform is the spectral one on `Recording.levels`, with the beat grid's
+  `WavePrefs` (`review::Props.wave`), and loudness ticks drawn over the note markers.
+  A recording without levels falls back to the min/max painter (and the Log toggle).
 - `overlays` draws string noise (`Matcher.noise`) as faint dotted spans on the waveform.
 - Click the score to select a bar and play from there to the end of the session: from
   the recorded note under the click, or else the bar's start. Shift extends the selection

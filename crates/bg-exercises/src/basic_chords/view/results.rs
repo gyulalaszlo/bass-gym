@@ -36,6 +36,7 @@ pub fn results_region(
                     review: r,
                     data_dir,
                     staff_spacing: p.staff_spacing,
+                    wave: p.wave,
                 };
                 let msgs = kit::show::<ReviewView>(ui, "review", &props, &theme.review);
                 out.extend_map(msgs, Msg::Review);

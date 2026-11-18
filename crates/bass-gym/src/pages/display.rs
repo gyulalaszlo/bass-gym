@@ -3,7 +3,10 @@
 use bg_ui::egui::{self, RichText, Ui};
 use bg_ui::kit::{self, Emit, ThemeCache, View};
 use bg_ui::theme::{PRESETS, Palette, Rgb, ThemePrefs, section};
-use bg_ui::view::{SCORE_SIZE_RANGE, ViewPrefs, ZOOM_STEPS};
+use bg_ui::view::{
+    SCORE_SIZE_RANGE, ViewPrefs, WAVE_HEIGHT_RANGE, WAVE_RANGE_RANGE, WAVE_TOP_RANGE, WavePosition,
+    WavePrefs, WaveShape, ZOOM_STEPS,
+};
 use bg_ui::widgets::button::{button, selectable, selectable_value};
 use bg_ui::widgets::controls::{checkbox, dropdown_value, number_field, slider_field};
 use bg_ui::{PreferencePage, PrefsCtx, icons};
@@ -184,6 +187,77 @@ impl View for ExerciseView {
     }
 }
 
+/// The spectral waveform and the notes' loudness marks.
+struct Waveform;
+
+impl View for Waveform {
+    type Props<'a> = WavePrefs;
+    type Theme = PageTheme;
+    type Emission = WavePrefs;
+
+    fn view(p: &WavePrefs, theme: &PageTheme, ui: &mut Ui, out: &mut Emit<WavePrefs>) {
+        let edit = kit::edited(p, |w| {
+            section(ui, "Waveform", |ui| {
+                egui::Grid::new("display_wave")
+                    .num_columns(2)
+                    .spacing(theme.grid_spacing)
+                    .show(ui, |ui| {
+                        ui.label("Beat grid");
+                        checkbox(ui, &mut w.show, "Show the input's waveform");
+                        ui.end_row();
+                        ui.label("Position");
+                        ui.add_enabled_ui(w.show, |ui| {
+                            ui.horizontal(|ui| {
+                                selectable_value(ui, &mut w.position, WavePosition::AboveGrid, "Above the grid");
+                                selectable_value(ui, &mut w.position, WavePosition::BelowGrid, "Below the grid");
+                            });
+                        });
+                        ui.end_row();
+                        ui.label("Height");
+                        ui.add_enabled(
+                            w.show,
+                            slider_field(&mut w.height, WAVE_HEIGHT_RANGE).step_by(1.0).suffix("pt"),
+                        );
+                        ui.end_row();
+                        ui.label("Shape");
+                        ui.horizontal(|ui| {
+                            selectable_value(ui, &mut w.shape, WaveShape::Mirrored, "Mirrored");
+                            selectable_value(ui, &mut w.shape, WaveShape::FromBaseline, "From the bottom");
+                        });
+                        ui.end_row();
+                        ui.label("Scale top");
+                        ui.add(slider_field(&mut w.top_db, WAVE_TOP_RANGE).step_by(1.0).suffix("dBFS"))
+                            .on_hover_text("The level at the top of the waveform. Lower it if your input is quiet.");
+                        ui.end_row();
+                        ui.label("Scale depth");
+                        ui.add(slider_field(&mut w.range_db, WAVE_RANGE_RANGE).step_by(1.0).suffix("dB"))
+                            .on_hover_text("How far below the top the waveform reaches. Less depth shows small differences larger.");
+                        ui.end_row();
+                        ui.label("");
+                        ui.label(
+                            RichText::new(
+                                "The scale is fixed, so the same loudness has the same height \
+                                 all session, in the grid and in the Results.",
+                            )
+                            .small()
+                            .color(theme.note),
+                        );
+                        ui.end_row();
+                        ui.label("Note loudness");
+                        ui.vertical(|ui| {
+                            checkbox(ui, &mut w.level_ticks, "Mark it on the waveform");
+                            checkbox(ui, &mut w.level_meters, "Meter beside each played note");
+                        });
+                        ui.end_row();
+                    });
+            });
+        });
+        if let Some(p) = edit {
+            out.send(p);
+        }
+    }
+}
+
 /// Button rounding and fill, with a preview.
 struct Buttons;
 
@@ -304,7 +378,11 @@ impl PreferencePage for DisplayPage {
         let v: ViewPrefs = ctx.settings.get(ViewPrefs::ID);
         let mut themes = kit::show::<Size>(ui, "size", &t, &theme);
         ui.add_space(theme.section_gap);
-        let views = kit::show::<ExerciseView>(ui, "view", &v, &theme);
+        let mut views = kit::show::<ExerciseView>(ui, "view", &v, &theme);
+        ui.add_space(theme.section_gap);
+        for wave in kit::show::<Waveform>(ui, "wave", &v.wave, &theme) {
+            views.push(ViewPrefs { wave, ..v.clone() });
+        }
         ui.add_space(theme.section_gap);
         themes.extend(kit::show::<Buttons>(ui, "buttons", &t, &theme));
         ui.add_space(theme.section_gap);

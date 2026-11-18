@@ -31,7 +31,7 @@ Dependencies point one way:
 | `bg-report` | Bug reports: WAV, JSON, MIDI and zip of a recording's region | bg-core, bg-audio, bg-sound |
 | `bg-layout` | The layout DSL: XML layout trees, their solver, hot reload, and the build-script code generator | egui, quick-xml |
 | `bg-ui` | Themes, the component kit, `ExerciseType` / `PreferencePage` traits, `SettingsStore`, views and widgets | bg-core, bg-audio, bg-report, bg-layout |
-| `bg-exercises` | Basic timing, Basic scales, Basic chords, `TimingSession`, `Accompaniment` | bg-core, bg-audio, bg-sound, bg-ui |
+| `bg-exercises` | Basic timing, Basic scales, Basic chords, `TimingSession`, `Accompaniment` | bg-core, bg-dsp, bg-audio, bg-sound, bg-ui |
 | `bass-gym` | App shell, preference pages, directories | all of the above |
 | `sf2pack` | FLAC to SF2 packing tool | standalone (dev-dep of bg-sound) |
 

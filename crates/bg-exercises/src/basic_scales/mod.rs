@@ -1,5 +1,6 @@
 //! Basic scales: Basic timing's groove, each note the next step of a scale on the key's
-//! root, up and back down. [`ScaleTargets`] hands out the notes and judges the pitches
+//! root, up and back down. [`Walker`] hands the notes to
+//! [`PitchedTargets`](crate::accompaniment::PitchedTargets), which judges the pitches
 //! played; the rest of the exercise is Basic timing's (`basic_timing::Kind::Scales`).
 //! `menu.rs` is its toolbar menu (which also edits the preset's own copy of the scale),
 //! `prefs.rs` the library of the user's scales to pick from.
@@ -8,44 +9,20 @@ pub mod menu;
 pub mod prefs;
 
 use std::cell::RefCell;
-use std::sync::{Arc, Mutex, MutexGuard};
 
-use bg_audio::SessionIo;
 use bg_core::harmony::Scale;
-use bg_core::music::freq_to_midi;
-use bg_core::plan::PlannedNote;
+use bg_core::plan::{Target, planned};
 use bg_core::{BarPlan, Matcher, SessionConfig};
 use bg_ui::views::neck::Tuning;
 use serde::{Deserialize, Serialize};
 
+pub use crate::accompaniment::{SharedTargets, TargetShared, lock_targets, scoring};
 pub use prefs::{ScaleDef, ScaleLibrary};
 
-use crate::timing_session::{self, Accompaniment, AccompanimentScoring};
+use crate::timing_session;
 
 /// The lowest note a scale starts on: open E.
 const LOWEST: u8 = 28;
-
-/// A note to play: a groove note's time, accent and length (to the bar's end when it's
-/// held), and its pitch.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Target {
-    pub time: f64,
-    pub len: f64,
-    pub accent: bool,
-    pub midi: u8,
-}
-
-/// The session's targets, written on the worker thread and read by the UI.
-#[derive(Default)]
-pub struct ScaleShared {
-    pub targets: Vec<Target>,
-}
-
-pub type SharedScale = Arc<Mutex<ScaleShared>>;
-
-pub fn lock_scale(shared: &SharedScale) -> MutexGuard<'_, ScaleShared> {
-    shared.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Scales besides the key's mode: (name, semitones above the root).
 pub const BUILT_IN: [(&str, &[u8]); 6] = [
@@ -235,16 +212,6 @@ impl Walker {
     }
 }
 
-/// What Basic scales scores: the walker's targets (handed to the session as hits), not
-/// the groove's notes, which a held root can leave out; and their pitches.
-pub fn scoring() -> AccompanimentScoring {
-    AccompanimentScoring {
-        groove: false,
-        hits: true,
-        ..Default::default()
-    }
-}
-
 /// A preview of `cfg` (bars and matcher, as [`timing_session::preview`]) with `walker`'s
 /// targets, which it also returns.
 pub fn preview(cfg: &SessionConfig, walker: Walker) -> ((Vec<BarPlan>, Matcher), Vec<Target>) {
@@ -258,77 +225,11 @@ pub fn preview(cfg: &SessionConfig, walker: Walker) -> ((Vec<BarPlan>, Matcher),
     (p, targets.into_inner())
 }
 
-fn planned(targets: &[Target]) -> Vec<PlannedNote> {
-    targets
-        .iter()
-        .map(|t| PlannedNote {
-            time: t.time,
-            len: t.len,
-            accent: t.accent,
-        })
-        .collect()
-}
-
-/// The note to play at `now`, and the one after it.
-pub fn at(targets: &[Target], now: f64) -> (Option<u8>, Option<u8>) {
-    let i = targets.partition_point(|t| t.time + t.len / 2.0 <= now);
-    (
-        targets.get(i).map(|t| t.midi),
-        targets.get(i + 1).map(|t| t.midi),
-    )
-}
-
-/// How well `played` matches `want`: 1 the note, 0.5 the note in another octave, else 0.
-/// Graded like harmony: Good, Ok, Poor.
-pub fn pitch_score(want: u8, played: i32) -> f32 {
-    match played - want as i32 {
-        0 => 1.0,
-        d if d % 12 == 0 => 0.5,
-        _ => 0.0,
-    }
-}
-
-/// The scale as an accompaniment that plays nothing: its targets are the session's (run
-/// with [`scoring`]), and it judges what's played against the nearest one.
-pub struct ScaleTargets {
-    walker: Walker,
-    a4: f32,
-    shared: SharedScale,
-}
-
-impl ScaleTargets {
-    /// Clears `shared` for the new session.
-    pub fn new(walker: Walker, a4: f32, shared: SharedScale) -> Self {
-        lock_scale(&shared).targets.clear();
-        Self { walker, a4, shared }
-    }
-}
-
-impl Accompaniment for ScaleTargets {
-    fn plan_bar(&mut self, bar: &BarPlan, _io: &mut SessionIo) -> Vec<PlannedNote> {
-        let t = self.walker.bar(bar);
-        lock_scale(&self.shared).targets.extend(&t);
-        planned(&t)
-    }
-
-    fn judge(&self, time: f64, freq: f32) -> Option<f32> {
-        let s = lock_scale(&self.shared);
-        let t = s
-            .targets
-            .iter()
-            .min_by(|a, b| (a.time - time).abs().total_cmp(&(b.time - time).abs()))?;
-        Some(pitch_score(t.midi, freq_to_midi(freq, self.a4).0))
-    }
-
-    fn stop(&mut self, now: f64) {
-        lock_scale(&self.shared).targets.retain(|t| t.time <= now);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use bg_core::harmony::Mode;
+    use bg_core::plan::at;
 
     const C: Scale = Scale {
         root: 0,
@@ -464,6 +365,7 @@ mod tests {
 
     #[test]
     fn pitches_score_by_note_then_octave() {
+        use bg_core::plan::pitch_score;
         assert_eq!(pitch_score(36, 36), 1.0);
         assert_eq!(pitch_score(36, 48), 0.5);
         assert_eq!(pitch_score(36, 24), 0.5);

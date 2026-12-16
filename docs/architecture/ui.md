@@ -20,13 +20,35 @@ egui and eframe 0.36 with the `glow` backend, plus `egui-phosphor` icons (re-exp
   page (`pages/presets.rs`, settings id `presets`). The page asks the app to rescan
   through a shared `Rc<presets::Rescan>`, because `PrefsCtx` can't reach the store. The
   app writes back the preset and folder counts it found, and the page shows them.
-- The preset bar has a column folder browser (`presets/browser.rs`, a view in a
+- The preset bar has a column folder browser (`bg-ui/src/views/folder_browser.rs`, a view in a
   `dropdown_panel` that stays open while you click through it) and a preset dropdown for
   the selected folder. `ExerciseSlot.folder` is the selected folder: loading a preset
   selects its folder, and New saves into it. Edit changes the name, description and tags
   in the envelope, and lists `ExerciseSlot::changes` (`preset::diff` of the baseline
   against the working data). It doesn't save the settings themselves.
 - `persist_egui_memory` is false.
+- The **notebook** (`bass-gym/src/notebook/`, a tier-3 program owned by the shell) is a
+  separate screen, not an exercise. The sidebar's bottom section toggles it (disabled
+  while a session runs; `BASS_GYM_NOTEBOOK=1` opens it at start), and while it's open the
+  central panel shows it instead of the preset bar, toolbar and exercise; the tuner
+  stays. It keeps a `PresetStore` on `<data dir>/notebook`, a folder selection, the
+  selected entry's envelope and working `EntryData`, cached 2-bar previews, and the
+  editor's state. Edits and metadata changes save the entry (with its `.wav`) on every
+  change; a rescan follows each store operation. "Practice" closes it and opens Notebook
+  practice on that entry.
+- The review's Score + Audio tab has **Add to notebook** with a **with audio** toggle
+  when `ReviewInput.notebook` is set. It captures the selected bars and writes
+  `<uuid>.json` (and, with audio, `<uuid>.wav` from the selected range) into the notebook
+  root. The result is shown next to the button.
+- Basic chords has a second Kind, **Notebook practice** (`notebook_practice`): the entry's
+  notes are the targets (mapped to the practice key, played with the tempo from the
+  session), its chords drive the shared Piano accompaniment, and the usual toolbar
+  tempo / key and Piano menu apply. The toolbar's progression slot holds an Entry menu
+  (pick an entry, Score pitch) instead of the progression menu. Picking an entry
+  or practising from the notebook records the id; the next `sync` loads the entry and
+  copies its tempo, signature and key once. While no session runs, `sync` compares the
+  entry file's mtime with the loaded one, so edits made in the notebook are used by the
+  next start; a failed load records the attempted id and isn't retried every frame.
 
 ## How state reaches widgets
 
@@ -97,7 +119,11 @@ Two slots belong to the exercise and hide when it doesn't fill them, like the ch
 Basic chords puts its Progression menu (labelled with the numerals,
 `props.rs::progression_label`) and Piano menu (Comping / Sound / Display, including
 `KeyboardOptions.visible`) there, so its settings area keeps only Scoring and the
-groove panel. More settings will move to the toolbar the same way.
+groove panel. Notebook practice puts its Entry menu (entry list, Score pitch) and the
+same Piano menu there, and hides the settings area. Its Piano menu also shows Play target
+notes / Target velocity, since that Kind has pitched targets; Basic chords does not. The
+Piano menu's Sound block has a Velocity slider that scales every comp hit. More settings
+will move to the toolbar the same way.
 
 The toolbar's look is a `toolbar::Theme` the shell passes to `show_toolbar`; building
 blocks read it through `Toolbar::theme`. Tap tempo isn't one of them: each exercise
@@ -309,6 +335,38 @@ Files:
   ended.
 - `sync` and `Tick` send messages only while a replay runs or the engine's running
   state changes, so an idle review doesn't keep the app repainting.
+
+## Notebook screen
+
+The left column is the shared `views::folder_browser` and the entry list
+(`views::notebook::list`): each row has its colour swatch, name, tags, key / signature /
+bars and a preview of the first two bars (one for a one-bar entry). Previews are
+`ScoreBar`s built once per `(id, modified)` and cached by the screen. New / Rename /
+Delete folder act on the selected folder; entries move with the "Move to" browser.
+
+The right side shows the entry header (key, signature, tempo, Play / Stop, Audio / Click /
+Chords toggles, Practice, Delete), `views::notebook::meta` (name, description, tags,
+colour swatches, free notes) and `views::notebook::editor` (a tier-2 component). The
+editor lays the entry out in rows of whole bars with a chord lane above the staff and trim
+handles below (`editor.layout.xml`). It renders every bar (`render_all`) and dims what
+lies outside the trim, so dragging a handle never removes bars from under the pointer;
+the pending drag range lives in the editor's state and one trim edit is saved on release.
+A handle's position and hit rect come from one `handle_x`, and a drag maps the pointer
+through the row it is over, so a handle can cross rows. The Reset trim button clears it. Clicking a note selects it, Delete / Backspace
+removes it, ←/→ move by the grid step, ↑/↓ change the pitch (Shift: an octave), `[` / `]`
+change the length, A toggles the accent; the same actions are buttons above the staff.
+Clicking the chord lane places or selects a chord; the field takes an extended numeral.
+Dragging a trim handle sets the non-destructive trim, snapped to the grid. Notes outside
+the trim stay in the file but are dimmed.
+
+Playback builds a `Recording::from_clip`: the clip (sample 0 at transport
+`bar0_start - audio.offset`) and the sounds of one pass of the entry, collected with
+`timing_session::offline_sounds` from Notebook practice's own session logic. The logic
+always has `play_targets` on, so the riff is on the piano's instrument slot; the Chords
+toggle chooses whether the piano backing is built, and so takes effect on the next Play.
+It then runs through the existing `AudioEngine::start_replay` with the instrument slot
+always on and Click controlling the click. Space plays / stops unless a text field has the
+keyboard. `sync.rs` ends the playback when the engine's session stops.
 
 ## Settings and persistence
 

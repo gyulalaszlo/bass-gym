@@ -9,7 +9,8 @@ use bg_ui::views::review::Review;
 use bg_ui::views::tap_tempo;
 use serde::{Deserialize, Serialize};
 
-use crate::basic_scales::{ScaleDef, ScaleSettings, SharedScale, Walker};
+use crate::accompaniment::SharedTargets;
+use crate::basic_scales::{ScaleDef, ScaleSettings, Walker};
 use crate::timing_session::SharedTiming;
 
 /// Which exercise this is: Basic timing, or Basic scales (the same, with a pitch for
@@ -86,7 +87,7 @@ pub struct Model {
     /// Written by the session on the worker thread; read through `lock`.
     pub shared: SharedTiming,
     /// Basic scales' targets, written by its session.
-    pub scale: SharedScale,
+    pub scale: SharedTargets,
     pub frame: Frame,
     /// A session ran since the last configuration change, so its results are shown.
     pub has_results: bool,

@@ -46,10 +46,12 @@ impl std::fmt::Display for ParseError {
     }
 }
 
-/// Parses e.g. `"ii7 V7 Imaj7 vi"`. Tokens are separated by spaces, commas, `-`, `–` or
-/// `|`. Each token is a numeral (I–VII, any case), an optional quality marker
-/// (`m`, `maj`, `°`/`o`/`dim`, `ø`) checked against `scale`, and an optional size
-/// (`7`, `9`, `11`, `13`).
+/// Parses e.g. `"ii7 V7 Imaj7 vi"` or `"bVII IVdom7 #iv°7"`. Tokens are separated by
+/// spaces, commas, `-`, `–` or `|`. Each token is an optional accidental (`b`/`♭`,
+/// `#`/`♯`), a numeral (I–VII, any case), an optional quality marker (`maj`/`M`, `m`,
+/// `dom`, `°`/`o`/`dim`, `ø`, `aug`/`+`) and an optional size (`7`, `9`, `11`, `13`). A
+/// marker that matches the scale's own chord is stored as plain; one that doesn't is
+/// applied, so borrowed chords are written directly.
 pub fn parse_progression(text: &str, scale: &Scale) -> Result<Vec<ChordSpec>, ParseError> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -82,20 +84,41 @@ pub fn parse_progression(text: &str, scale: &Scale) -> Result<Vec<ChordSpec>, Pa
 }
 
 fn parse_token(tok: &str, scale: &Scale) -> Result<ChordSpec, String> {
+    use super::Quality;
+
+    let (alter, body) = if let Some(rest) = tok.strip_prefix(['b', '♭']) {
+        (-1, rest)
+    } else if let Some(rest) = tok.strip_prefix(['#', '♯']) {
+        (1, rest)
+    } else {
+        (0, tok)
+    };
     const NUMERALS: [&str; 7] = ["vii", "iii", "vi", "iv", "ii", "v", "i"];
     const DEGREES: [usize; 7] = [6, 2, 5, 3, 1, 4, 0];
-    let lower = tok.to_lowercase();
+    let lower = body.to_lowercase();
     let (n, degree) = NUMERALS
         .iter()
         .zip(DEGREES)
         .find(|(n, _)| lower.starts_with(**n))
         .map(|(n, d)| (n.len(), d))
         .ok_or_else(|| format!("\"{tok}\" doesn't start with a numeral I–VII"))?;
-    let mut rest = &tok[n..];
-    let mut quality = None;
-    for q in ["maj", "dim", "m", "°", "o", "ø", "M"] {
-        if let Some(r) = rest.strip_prefix(q) {
-            quality = Some(q);
+    let is_lower = body.chars().next().is_some_and(char::is_lowercase);
+    let mut rest = &body[n..];
+    let mut marker = None;
+    for (m, q) in [
+        ("maj", Quality::Major),
+        ("dom", Quality::Dominant),
+        ("dim", Quality::Diminished),
+        ("aug", Quality::Augmented),
+        ("ø", Quality::HalfDiminished),
+        ("°", Quality::Diminished),
+        ("o", Quality::Diminished),
+        ("m", Quality::Minor),
+        ("M", Quality::Major),
+        ("+", Quality::Augmented),
+    ] {
+        if let Some(r) = rest.strip_prefix(m) {
+            marker = Some(q);
             rest = r;
             break;
         }
@@ -112,30 +135,43 @@ fn parse_token(tok: &str, scale: &Scale) -> Result<ChordSpec, String> {
             ));
         }
     };
-    // Qualities are diatonic; a marker must agree with what the scale gives.
-    let chord = scale.realize(ChordSpec {
-        degree,
-        size: size.max(4),
-    });
-    let third = chord.interval(chord.third());
-    let fifth = chord.interval(chord.triad[2]);
-    let seventh = chord.seventh.map(|s| chord.interval(s));
-    let ok = match quality {
-        None => true,
-        Some("m") => third == 3 && fifth == 7,
-        Some("maj" | "M") => third == 4 && (size == 3 || seventh == Some(11)),
-        Some("dim" | "°" | "o") => third == 3 && fifth == 6,
-        Some("ø") => third == 3 && fifth == 6 && seventh == Some(10),
-        _ => true,
+    // Without a marker a plain chord is diatonic; an altered root reads as major, unless
+    // it is written lower case (so `bvi` is minor).
+    let quality = match marker {
+        Some(q) => Some(q),
+        None if alter != 0 && is_lower => Some(Quality::Minor),
+        None => None,
     };
-    if !ok {
-        let actual = scale.realize(ChordSpec { degree, size }).roman();
-        return Err(format!(
-            "\"{tok}\" isn't diatonic in {}: that degree is {actual}",
-            scale.name()
-        ));
-    }
-    Ok(ChordSpec { degree, size })
+    // A marker that agrees with what the scale gives isn't stored, so the existing tokens
+    // keep their plain specs.
+    let quality = match quality {
+        Some(q) => {
+            let written = ChordSpec {
+                degree,
+                size,
+                alter,
+                quality: Some(q),
+            };
+            let diatonic = ChordSpec {
+                degree,
+                size,
+                alter: 0,
+                quality: None,
+            };
+            if scale.realize(written).tones() == scale.realize(diatonic).tones() {
+                None
+            } else {
+                Some(q)
+            }
+        }
+        None => None,
+    };
+    Ok(ChordSpec {
+        degree,
+        size,
+        alter,
+        quality,
+    })
 }
 
 #[cfg(test)]
@@ -148,41 +184,92 @@ mod tests {
         mode: Mode::Ionian,
     };
 
+    fn plain(degree: usize, size: u8) -> ChordSpec {
+        ChordSpec {
+            degree,
+            size,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn parses_numerals_and_sizes() {
         let p = parse_progression("ii7 V7 | Imaj7, vi - IV9 iii13", &C).unwrap();
         assert_eq!(
             p,
             vec![
-                ChordSpec { degree: 1, size: 4 },
-                ChordSpec { degree: 4, size: 4 },
-                ChordSpec { degree: 0, size: 4 },
-                ChordSpec { degree: 5, size: 3 },
-                ChordSpec { degree: 3, size: 5 },
-                ChordSpec { degree: 2, size: 7 },
+                plain(1, 4),
+                plain(4, 4),
+                plain(0, 4),
+                plain(5, 3),
+                plain(3, 5),
+                plain(2, 7),
             ]
         );
         assert_eq!(parse_progression("viiø7 vii° iim7", &C).unwrap().len(), 3);
     }
 
     #[test]
+    fn parses_extended_numerals() {
+        let p = parse_progression("I bVII IVdom7 #iv°7", &C).unwrap();
+        let roots: Vec<u8> = p.iter().map(|s| C.realize(*s).root()).collect();
+        assert_eq!(roots, [0, 10, 5, 6]);
+        let borrow = C.realize(p[2]);
+        assert_eq!(borrow.seventh, Some(3)); // Eb in F7
+        assert_eq!(
+            p,
+            vec![
+                plain(0, 3),
+                ChordSpec {
+                    degree: 6,
+                    size: 3,
+                    alter: -1,
+                    quality: None,
+                },
+                ChordSpec {
+                    degree: 3,
+                    size: 4,
+                    alter: 0,
+                    quality: Some(super::super::Quality::Dominant),
+                },
+                ChordSpec {
+                    degree: 3,
+                    size: 4,
+                    alter: 1,
+                    quality: Some(super::super::Quality::Diminished),
+                },
+            ]
+        );
+        // A lower-case altered root is minor; `IVm` is now a borrowed minor iv.
+        let bvi = parse_progression("bvi7", &C).unwrap()[0];
+        assert_eq!((bvi.degree, bvi.alter, bvi.size), (5, -1, 4));
+        assert_eq!(bvi.quality, Some(super::super::Quality::Minor));
+        let ivm = parse_progression("IVm", &C).unwrap()[0];
+        assert_eq!(ivm.quality, Some(super::super::Quality::Minor));
+        assert_eq!(C.realize(ivm).tones(), [5, 8, 0]); // F Ab C
+    }
+
+    #[test]
     fn errors_point_at_the_token() {
         let e = parse_progression("ii7 X7 I", &C).unwrap_err();
         assert_eq!((e.start, e.end), (4, 6));
-        let e = parse_progression("I V7 IVm", &C).unwrap_err();
-        assert_eq!(&"I V7 IVm"[e.start..e.end], "IVm");
-        assert!(e.message.contains("IV"), "{}", e.message);
+        let e = parse_progression("I V7 IV8", &C).unwrap_err();
+        assert_eq!(&"I V7 IV8"[e.start..e.end], "IV8");
+        assert!(e.message.contains("IV8"), "{}", e.message);
         let e = parse_progression("ii8", &C).unwrap_err();
         assert!(e.message.contains("size"));
         assert!(parse_progression("  ", &C).is_err());
     }
 
     #[test]
-    fn library_parses_in_every_mode() {
+    fn library_parses_to_plain_specs_in_every_mode() {
         for mode in Mode::ALL {
             let scale = Scale { root: 7, mode };
             for (id, _, text) in LIBRARY {
-                assert!(parse_progression(text, &scale).is_ok(), "{id} in {mode:?}");
+                let specs = parse_progression(text, &scale).unwrap();
+                for spec in specs {
+                    assert_eq!((spec.alter, spec.quality), (0, None), "{id} in {mode:?}");
+                }
             }
         }
     }

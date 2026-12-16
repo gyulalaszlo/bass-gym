@@ -46,15 +46,26 @@ pub struct TimingShared { pub bars: Vec<BarPlan>, pub matcher: Matcher, pub runn
 // `key` is every exercise's key (set in the toolbar): Basic chords' scale and the score's
 // key signature.
 
-// bg-exercises/src/basic_chords/accompaniment.rs
+// bg-exercises/src/accompaniment/piano.rs
 pub struct ChordSpan { pub start: f64, pub end: f64, pub step: usize, pub chord: Chord, pub voicing: Vec<u8> }
 pub struct PianoNote { pub time: f64, pub len: f64, pub midi: u8 }
-pub struct ChordShared { pub progression: Vec<Chord>, pub spans: Vec<ChordSpan>, pub piano: Vec<PianoNote> }
+pub struct ChordShared { pub chart: ChordChart, pub spans: Vec<ChordSpan>, pub piano: Vec<PianoNote> }
 
 // bg-core/src/harmony/mod.rs
 pub struct Scale { pub root: u8, pub mode: Mode }
-pub struct Chord { pub degree: usize, pub triad: [u8; 3],
+pub struct ChordSpec { pub degree: usize, pub size: u8, pub alter: i8, pub quality: Option<Quality> }
+pub enum Quality { Major, Minor, Dominant, Diminished, HalfDiminished, Augmented }
+pub struct Chord { pub degree: usize, pub alter: i8, pub triad: [u8; 3],
                    pub seventh: Option<u8>, pub colours: Vec<(u8, u8)> }
+
+// bg-core/src/harmony/chart.rs
+pub struct ChordChart { pub chords: Vec<Chord>, pub changes: Vec<(f32, usize)>, pub len: f32 }
+
+// bg-core/src/notebook.rs
+pub struct EntryData { sig, tempo, key, bars, notes, chords, trim, colour, notes_text, audio, source }
+pub struct EntryNote { pos, len, midi: Option<u8>, accent } // ticks
+pub struct ChordMark { pos, chord: ChordSpec }               // ticks, key-relative
+pub struct EntryAudio { file: String, offset: f64 }
 pub trait ChordChecker: Sync {
     fn id(&self) -> &'static str; fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
@@ -78,6 +89,8 @@ pub trait ChordChecker: Sync {
 | `BarStats.start` | Relative to the session start |
 | `NoteEvent.sample` | Input samples since `Analysis` was created |
 | `BarNote.pos` / `len` (`groove.rs`) | Ticks, `PPQ = 960` |
+| `EntryNote.pos` / `len`, `ChordMark.pos`, `EntryData.trim` | Ticks from the notebook entry's start, `PPQ = 960` |
+| `ChordChart.changes` / `len` | Beats from the chart's start |
 
 Transport time resets when the output stream is rebuilt.
 
@@ -106,6 +119,54 @@ With no targets, every note is an extra, `bar_rate` is `None` and success-trigge
 never fire. `timing_session::preview_targets` does the same merge for the preview grid,
 using `accompaniment::preview_targets`, which leaves out the random anticipations.
 
+## Extended numerals
+
+`ChordSpec` is key-relative: a scale degree, a size (`3`–`7` stacked thirds), an optional
+chromatic `alter` of the root, and an optional `Quality`. Without an `alter` or quality a
+chord is diatonic and `Scale::realize` behaves exactly as before. An altered root without
+a marker reads as major (`bII`, `bVII`); an explicit quality takes its triad and seventh
+from a fixed table, and its colours from the natural 9/11/13 above the root, minus the
+existing avoid rules. `parse_progression` writes `b`/`#`, the numeral, a marker
+(`maj`/`M`, `m`, `dom`, `dim`/`°`/`o`, `ø`, `aug`/`+`) and the size. A marker that matches
+the scale's own chord is stored as `None`, so the library progressions still parse to
+plain specs. `ChordSpec::label` is the parseable token (the notebook's chord field);
+`Chord::roman` is the display form used by Basic chords and now prefixes `b`/`#`.
+`ChordSpec::from_tones` recovers a spec from a chord's pitch classes, taking the size from
+the highest extension present so a colour dropped by an avoid rule doesn't shrink it.
+
+## Notebook (`bg-core/src/notebook.rs`)
+
+An entry is a preset envelope with `exercise = "notebook"` and `EntryData` in `data`; the
+envelope carries the uuid, name, description, tags and dates. The notebook is one preset
+root, `<data dir>/notebook`, scanned like any other exercise.
+
+- Notes and chords are ticks from the entry start. `capture` turns the review's built
+  score into an entry: matched pitches from `Played.freq`, ghost notes with `midi: None`,
+  ties merged, rests dropped, and chord marks from the `ScoreChord`s (key-relative).
+- `render` lays the trimmed region out as whole bars at any tempo and key; `render_all`
+  lays out every bar for the editor, ignoring the trim (the trim is drawn as a dimmed
+  region there). Both share the same body. Pitches are mapped with `map_pitch` (the same
+  degree and chromatic offset in the target scale; another root and mode changes the
+  scale degree, another mode on the same root re-spells it) and the whole riff is lifted
+  by octaves so no note is below open E. The `Matcher` holds one `Expected` and one
+  matched `Played` per note, so `score::build` writes it exactly.
+- `chart` is the trimmed loop as a `ChordChart` (changes at any beat, `len` in beats).
+- `targets_for_bar` maps the bar's notes to seconds and skips ghost notes; there are none
+  in a count-in.
+- `Edit` / `apply` are the editor's only writes: notes stay sorted and inside the bars,
+  lengths stop at the next note (one voice), trim is non-destructive, transposition maps
+  every note and changes the key, and shrinking the bar count drops what falls outside.
+
+`bg-exercises::accompaniment` re-exports `ChordChart` and `Target`. `ChordAccompaniment`
+comps a chart: `segments` may change anywhere in a bar, `bar_hits` re-attacks at those
+changes, and the chart-slot counter keeps the voice leading and held chords working.
+`PitchedTargets` hands out `Target`s (`time`, `len`, `accent`, `midi`), optionally plays
+them as piano notes on `Slot::Instrument`, and optionally drives a backing whose own
+targets are ignored; it judges against the nearest target (`pitch_score`: 1 the note, 0.5
+another octave, 0 otherwise). Basic scales uses it with its `Walker`; Notebook practice
+uses the entry. `PianoSettings` adds `velocity` (a scale for every comp hit),
+`play_targets` and `target_velocity` (the piano's target notes).
+
 ## Grading (`bg-core/src/scoring.rs`)
 
 - `on_onset` takes the nearest target that's free or held by a note further from it, so
@@ -127,13 +188,19 @@ using `accompaniment::preview_targets`, which leaves out the random anticipation
   `Accompaniment`: in Basic chords against the current chord, in Basic scales against
   the scale note given to each groove note.
 - Basic scales (`basic_scales/`) is Basic timing with `Kind::Scales`: its
-  `ScaleTargets` is an accompaniment that plays nothing. Its `Walker` gives the groove's
-  notes (count-in excluded) their pitches bar by bar, and they're returned as hits:
-  the session runs with `basic_scales::scoring()` (`groove: false, hits: true`), so the
-  walker, not the groove, decides what's scored. Targets are logged as
-  `Target { time, len, accent, midi }` in `ScaleShared` (trimmed at stop). `judge`
-  scores against the nearest target: 1 the note, 0.5 another octave, 0 otherwise, so a
-  wrong note grades Poor through the harmony path.
+  `PitchedTargets` plays nothing of its own. Its `Walker` gives the groove's notes
+  (count-in excluded) their pitches bar by bar, and they're returned as hits: the session
+  runs with `basic_scales::scoring()` (`groove: false, hits: true`), so the walker, not
+  the groove, decides what's scored. Targets are logged as
+  `Target { time, len, accent, midi }` in `TargetShared` (trimmed at stop). `judge` scores
+  against the nearest target, so a wrong note grades Poor through the harmony path.
+- Notebook practice (`basic_chords`' `Kind::Notebook`) uses the same `PitchedTargets`
+  with the entry's `targets_for_bar` as its source. Its backing is a `ChordAccompaniment`
+  over the entry's `ChordChart`; ghost notes are not targets. The pitch is judged when
+  `NotebookSettings.score_pitch` is on. With `BasicChordsData.piano.play_targets`, the
+  piano plays the targets on `Slot::Instrument` at `target_velocity` and the piano's
+  gain, so the notebook screen's playback hears the riff and the chords toggle only
+  chooses whether the backing is built.
 - `ScaleSettings` (`BasicTimingData.scales`, absent in Basic timing's presets):
   `up()` is every `step`th note of the scale on the key's root, from the root at or
   above open E plus `start` octaves, over `octaves` octaves to the top root. `runs()`

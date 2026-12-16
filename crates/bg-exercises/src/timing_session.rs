@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bg_audio::{SessionIo, SessionLogic, SessionState, Slot};
+use bg_audio::{LoggedSound, SessionIo, SessionLogic, SessionState, Slot};
 use bg_core::plan::{BarPlan, PlannedNote};
 use bg_core::scoring::{Noise, Played};
 use bg_core::{GradeMode, Matcher, Planner, RecentTiming, ScoringThresholds, SessionConfig};
@@ -350,6 +350,28 @@ fn schedule(cfg: &SessionConfig, io: &mut SessionIo, bar: &BarPlan) {
     }
 }
 
+/// Runs `logic` offline from transport 0 until `until`, in 20 ms steps, and returns every
+/// sound it scheduled. For previewing what a session would play. The returned sounds are
+/// marked delivered, since they're made to be replayed: `SessionIo::offline_logged` has
+/// no output, so its own log says they never reached one.
+pub fn offline_sounds(logic: &mut dyn SessionLogic, until: f64) -> Vec<LoggedSound> {
+    let mut log = Vec::new();
+    let mut now = 0.0;
+    logic.start(&mut SessionIo::offline_logged(now, 0.0, &mut log));
+    while now < until {
+        now += 0.02;
+        if logic.tick(&mut SessionIo::offline_logged(now, 0.0, &mut log)) == SessionState::Finished
+        {
+            break;
+        }
+    }
+    logic.stop(&mut SessionIo::offline_logged(now, 0.0, &mut log));
+    for sound in &mut log {
+        sound.delivered = true;
+    }
+    log
+}
+
 /// The end of a finished session, for showing its final state.
 pub fn last_time(shared: &SharedTiming) -> f64 {
     let s = lock(shared);
@@ -432,6 +454,33 @@ mod tests {
 
     fn n(time: f64, len: f64, accent: bool) -> PlannedNote {
         PlannedNote { time, len, accent }
+    }
+
+    #[test]
+    fn offline_sounds_logs_a_sessions_click() {
+        use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
+        let cfg = SessionConfig {
+            tempo: 120.0,
+            count_in_bars: 0,
+            auto_stop: AutoStop {
+                enabled: true,
+                when: StopCondition::Trigger(Trigger::After(Span::Bars(1))),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut logic =
+            TimingSession::new(cfg, ScoringThresholds::default(), SharedTiming::default());
+        let sounds = offline_sounds(&mut logic, 10.0);
+        let clicks = sounds
+            .iter()
+            .filter(|s| matches!(s.ev.kind, SoundKind::Click(_)))
+            .count();
+        assert_eq!(clicks, 4, "one per beat of a 4/4 bar: {sounds:?}");
+        assert!(
+            sounds.iter().all(|s| s.delivered),
+            "offline sounds are made to be replayed"
+        );
     }
 
     #[test]

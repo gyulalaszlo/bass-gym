@@ -27,8 +27,8 @@ fn jazz_size(jazziness: f32, rng: &mut impl Rng) -> u8 {
 /// Adds colour to a written chord: it never gets smaller than written.
 pub fn colourize(spec: ChordSpec, jazziness: f32, rng: &mut impl Rng) -> ChordSpec {
     ChordSpec {
-        degree: spec.degree,
         size: spec.size.max(jazz_size(jazziness, rng)),
+        ..spec
     }
 }
 
@@ -100,6 +100,7 @@ pub fn random_progression(
         ChordSpec {
             degree: first,
             size: 3,
+            ..Default::default()
         },
         j,
         rng,
@@ -128,11 +129,27 @@ pub fn random_progression(
                     })
                     .collect();
                 if opts.is_empty() {
-                    break scale.realize(colourize(ChordSpec { degree: 4, size: 4 }, j, rng));
+                    break scale.realize(colourize(
+                        ChordSpec {
+                            degree: 4,
+                            size: 4,
+                            ..Default::default()
+                        },
+                        j,
+                        rng,
+                    ));
                 }
                 weighted(&opts, rng)
             };
-            let mut spec = colourize(ChordSpec { degree, size: 3 }, j, rng);
+            let mut spec = colourize(
+                ChordSpec {
+                    degree,
+                    size: 3,
+                    ..Default::default()
+                },
+                j,
+                rng,
+            );
             let mut chord = scale.realize(spec);
             while !shares_tone(&prev, &chord) && spec.size < 5 {
                 spec.size += 1;
@@ -173,6 +190,7 @@ mod tests {
                     let to_home = scale.realize(ChordSpec {
                         degree: home,
                         size: 5,
+                        ..Default::default()
                     });
                     if a[6].degree != home && shares_tone(&a[6], &to_home) {
                         assert_eq!(a[7].degree, home, "{mode:?}, seed {seed}, j {j}");

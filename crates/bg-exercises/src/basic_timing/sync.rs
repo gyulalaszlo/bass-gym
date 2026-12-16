@@ -7,7 +7,7 @@ use bg_ui::view::ViewPrefs;
 use bg_ui::views::review::{self, ReviewInput, report_settings};
 use bg_ui::views::tuner::TunerPrefs;
 
-use super::model::{Frame, Model};
+use super::model::{Frame, Kind, Model};
 use super::msg::Msg;
 use crate::basic_scales::ScaleLibrary;
 use crate::live_wave;
@@ -70,6 +70,12 @@ pub fn review(m: &Model, ctx: &ExerciseCtx) -> Option<Msg> {
         a4: m.frame.a4,
         recording: recording.clone(),
         exercise: m.kind.id().to_owned(),
+        exercise_name: match m.kind {
+            Kind::Timing => "Basic timing",
+            Kind::Scales => "Basic scales",
+        }
+        .into(),
+        notebook: ctx.data_dir.map(|d| d.join("notebook")),
         settings,
     })))
 }

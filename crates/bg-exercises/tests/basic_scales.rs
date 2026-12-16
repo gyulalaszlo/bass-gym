@@ -9,9 +9,8 @@ use bg_core::harmony::{Mode, Scale};
 use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
 use bg_core::{Grade, Planner, ScoringThresholds, SessionConfig};
 use bg_dsp::{NoteDetector, NoteDetectorConfig, NoteEvent};
-use bg_exercises::basic_scales::{
-    ScaleSettings, ScaleTargets, SharedScale, Walker, lock_scale, scoring,
-};
+use bg_exercises::accompaniment::PitchedTargets;
+use bg_exercises::basic_scales::{ScaleSettings, SharedTargets, Walker, lock_targets, scoring};
 use bg_exercises::timing_session::{SharedTiming, TimingSession, lock};
 
 const SR: f32 = 48_000.0;
@@ -55,13 +54,10 @@ fn scale_session_grades_pitch() {
     // C D E F G, then B flat for A, B, and C an octave too high.
     let played = [36, 38, 40, 41, 43, 46, 47, 60];
 
-    let scale = SharedScale::default();
+    let scale = SharedTargets::default();
     let timing = SharedTiming::default();
-    let targets = ScaleTargets::new(
-        Walker::new(&ScaleSettings::default(), &cfg.key),
-        440.0,
-        scale.clone(),
-    );
+    let mut walker = Walker::new(&ScaleSettings::default(), &cfg.key);
+    let targets = PitchedTargets::new(Box::new(move |bar| walker.bar(bar)), 440.0, scale.clone());
     let mut session = TimingSession::with_accompaniment(
         cfg.clone(),
         ScoringThresholds::default(),
@@ -112,7 +108,11 @@ fn scale_session_grades_pitch() {
         }
     }
 
-    let targets: Vec<u8> = lock_scale(&scale).targets.iter().map(|t| t.midi).collect();
+    let targets: Vec<u8> = lock_targets(&scale)
+        .targets
+        .iter()
+        .map(|t| t.midi)
+        .collect();
     assert_eq!(targets, [36, 38, 40, 41, 43, 45, 47, 48]);
     let t = lock(&timing);
     let grades: Vec<Grade> = t

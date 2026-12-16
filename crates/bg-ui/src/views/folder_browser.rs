@@ -1,19 +1,19 @@
-//! The preset folder browser: a dropdown holding Finder-style columns. The first column
-//! lists the preset dirs, and each next one the subfolders of the folder picked before it.
-//! A view: it emits the folder clicked, and the owner keeps the selection.
+//! A folder browser: a dropdown holding Finder-style columns. The first column lists the
+//! roots, and each next one the subfolders of the folder picked before it. A view: it
+//! emits the folder clicked, and the owner keeps the selection.
 
 use std::path::PathBuf;
 
-use bg_ui::egui::{self, Ui};
-use bg_ui::icons;
-use bg_ui::kit::{Emit, View};
-use bg_ui::widgets::button::selectable;
-use bg_ui::widgets::controls::dropdown_panel;
+use crate::egui::{self, Ui};
+use crate::icons;
+use crate::kit::{Emit, View};
+use crate::widgets::button::selectable;
+use crate::widgets::controls::dropdown_panel;
 
 pub struct Browser;
 
 pub struct Props<'a> {
-    /// A display name per preset dir.
+    /// A display name per root.
     pub roots: &'a [String],
     pub folders: &'a [(usize, PathBuf)],
     pub selected: &'a (usize, PathBuf),
@@ -85,8 +85,8 @@ fn label(roots: &[String], (root, path): &(usize, PathBuf)) -> String {
     parts.join(" / ")
 }
 
-/// The browser's columns: the dirs, then the subfolders along the selected path, then the
-/// selected folder's own subfolders (when it has any).
+/// The browser's columns: the roots, then the subfolders along the selected path, then
+/// the selected folder's own subfolders (when it has any).
 /// Entries on the selected path are marked selected, as in Finder.
 pub fn columns(
     roots: &[String],

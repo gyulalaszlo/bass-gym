@@ -4,6 +4,7 @@
 pub mod groove;
 pub mod harmony;
 pub mod music;
+pub mod notebook;
 pub mod plan;
 pub mod preset;
 pub mod score;

@@ -63,6 +63,29 @@ pub fn controls(p: &Props, theme: &Theme, ui: &mut Ui, out: &mut Emit<Msg>) {
             checkbox(ui, v, "Log scale")
         })
         .on_hover_text("Shows levels in dB, so quiet parts are easier to read");
+        if r.input.notebook.is_some() {
+            ui.add_space(m.group_gap);
+            if ui
+                .add(button(format!("{} Add to notebook", icons::NOTEBOOK)))
+                .on_hover_text("Keeps the selected bars as a notebook entry")
+                .clicked()
+            {
+                out.send(Msg::AddToNotebook);
+            }
+            let has_audio = r.input.recording.has_audio();
+            ui.add_enabled_ui(has_audio, |ui| {
+                field(ui, &r.notebook_audio, out, Msg::NotebookAudio, |ui, v| {
+                    checkbox(ui, v, "with audio")
+                })
+                .on_hover_text("Keeps the recorded audio with the entry");
+            })
+            .response
+            .on_disabled_hover_text("This take has no audio to keep");
+            if let Some((message, ok)) = &r.notebook_message {
+                let color = if *ok { theme.done } else { theme.failed };
+                ui.label(RichText::new(message).small().color(color));
+            }
+        }
         let (first, last) = r.bar_range();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             field(ui, &r.to_bar, out, Msg::ToBar, |ui, v| {

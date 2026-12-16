@@ -1,6 +1,7 @@
 //! How the review changes. Pure: no egui and no engine.
 
 use bg_audio::ReplayHandle;
+use bg_core::notebook::{self, EntryData};
 
 use super::effects::Effect;
 use super::model::{Export, Review};
@@ -83,6 +84,7 @@ pub fn update(r: &mut Review, msg: Msg, fx: &mut Emit<Effect>) {
             set_replay(r, fx);
         }
         Msg::Log(on) => r.log = on,
+        Msg::NotebookAudio(on) => r.notebook_audio = on,
         Msg::FromBar(bar) => {
             r.from_bar = bar;
             r.to_bar = r.to_bar.max(r.from_bar);
@@ -118,6 +120,43 @@ pub fn update(r: &mut Review, msg: Msg, fx: &mut Emit<Effect>) {
         }
         Msg::ReportTitle(t) => r.report_title = t,
         Msg::ReportNotes(t) => r.report_notes = t,
+        Msg::AddToNotebook => {
+            let Some(dir) = r.input.notebook.clone() else {
+                return;
+            };
+            let Some((from, to)) = r.selected_range() else {
+                return;
+            };
+            let mut data = EntryData::capture(
+                &r.score,
+                &r.input.matcher,
+                &r.input.chords,
+                r.input.scale,
+                r.input.a4,
+                r.from_bar,
+                r.to_bar,
+            );
+            data.source = r.input.exercise.clone();
+            let name = format!(
+                "{} · bars {}–{}",
+                r.input.exercise_name, r.from_bar, r.to_bar
+            );
+            let envelope = notebook::envelope(&name, &data);
+            let audio = (r.notebook_audio && r.input.recording.has_audio())
+                .then(|| (r.input.recording.clone(), from, to));
+            r.notebook_message = None;
+            fx.send(Effect::AddToNotebook {
+                dir,
+                envelope: Box::new(envelope),
+                audio,
+            });
+        }
+        Msg::NotebookAdded(result) => {
+            r.notebook_message = Some(match result {
+                Ok(name) => (format!("Added “{name}” to the notebook"), true),
+                Err(e) => (format!("Couldn't add to the notebook: {e}"), false),
+            });
+        }
         Msg::Export(data_dir) => {
             if let Some(input) = r.report_input() {
                 fx.send(Effect::Export {
@@ -183,6 +222,8 @@ mod tests {
             a4: 440.0,
             recording: Arc::new(Recorder::new(1024).finish(0.0, 0.0)),
             exercise: "test".into(),
+            exercise_name: "Test".into(),
+            notebook: None,
             settings: serde_json::Value::Null,
         });
         r.score = vec![bar(0, 10.0), bar(1, 12.0), bar(2, 14.0)];
@@ -205,6 +246,88 @@ mod tests {
                 session_running: true,
             },
         );
+    }
+
+    fn review_with_a_note(notebook: bool, with_audio: bool) -> Review {
+        use bg_core::music::midi_to_freq;
+        use bg_core::plan::PlannedNote;
+        use bg_core::scoring::{Matcher, Played, ScoringThresholds};
+        let bar = bg_core::BarPlan {
+            index: 0,
+            start: 0.0,
+            duration: 2.0,
+            bpm: 120.0,
+            beats: 4,
+            sig: TimeSignature::default(),
+            steps_per_beat: 4,
+            muted: false,
+            clicks: Vec::new(),
+            notes: vec![PlannedNote {
+                time: 0.0,
+                len: 1.0,
+                accent: true,
+            }],
+        };
+        let mut matcher = Matcher::new(ScoringThresholds::default());
+        matcher.add_bar(&bar);
+        matcher.played.push(Played {
+            onset: 0.0,
+            offset: Some(1.0),
+            peak_db: -12.0,
+            level_db: None,
+            freq: Some(midi_to_freq(40.0, 440.0)),
+            harmony: None,
+            matched: Some(0),
+        });
+        let mut recorder = Recorder::new(usize::MAX);
+        if with_audio {
+            recorder.feed(&[0.0; 100], 1000.0, 0, Some(0.0));
+        }
+        let recording = Arc::new(recorder.finish(2.0, 0.0));
+        Review::new(ReviewInput {
+            bars: vec![bar],
+            matcher,
+            chords: Vec::new(),
+            scale: None,
+            a4: 440.0,
+            recording,
+            exercise: "diatonic_chords".into(),
+            exercise_name: "Basic chords".into(),
+            notebook: notebook.then(|| std::path::PathBuf::from("/tmp/notebook")),
+            settings: serde_json::Value::Null,
+        })
+    }
+
+    #[test]
+    fn adding_to_the_notebook_carries_the_notes_and_optional_audio() {
+        let mut r = review_with_a_note(true, false);
+        r.notebook_audio = false;
+        let fx = send(&mut r, Msg::AddToNotebook);
+        let [
+            Effect::AddToNotebook {
+                envelope, audio, ..
+            },
+        ] = fx.as_slice()
+        else {
+            panic!("expected a notebook effect");
+        };
+        assert!(audio.is_none(), "the toggle is off");
+        let data: EntryData = serde_json::from_value(envelope.data.clone()).unwrap();
+        assert_eq!(data.notes.len(), 1);
+        assert_eq!(data.notes[0].midi, Some(40));
+        assert_eq!(envelope.name, "Basic chords · bars 1–1");
+        assert_eq!(data.source, "diatonic_chords");
+
+        let mut r = review_with_a_note(true, true);
+        assert!(r.notebook_audio);
+        let fx = send(&mut r, Msg::AddToNotebook);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::AddToNotebook { audio: Some(_), .. }]
+        ));
+
+        let mut r = review_with_a_note(false, true);
+        assert!(send(&mut r, Msg::AddToNotebook).is_empty());
     }
 
     #[test]

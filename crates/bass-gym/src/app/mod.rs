@@ -29,6 +29,7 @@ use bg_ui::widgets::toolbar::show_toolbar;
 use bg_ui::{ExerciseCtx, PreferencePage, PrefsCtx, SettingsStore, egui};
 
 use crate::menu::{AppMenu, MenuAction};
+use crate::notebook;
 use crate::pages;
 use crate::pages::presets::{self as presets_page, PresetDirs, PresetsPage};
 use crate::presets::{self, ExerciseSlot, PresetBar, bar};
@@ -36,6 +37,7 @@ use screenshot::Screenshot;
 use sidebar::Sidebar;
 use state::{AppState, WindowGeometry};
 use theme::Theme;
+use uuid::Uuid;
 
 const PREFS_VIEWPORT: &str = "preferences";
 
@@ -62,6 +64,11 @@ pub struct BassGymApp {
     tuner_prefs: TunerPrefs,
     theme: Option<ThemePrefs>,
     app_theme: ThemeCache<Theme>,
+    notebook_theme: ThemeCache<notebook::theme::Theme>,
+    notebook_open: bool,
+    notebook: notebook::Model,
+    /// An entry to select when the notebook first opens (from `AppState`).
+    notebook_entry: Option<Uuid>,
     ctx: egui::Context,
     settings_rev: u64,
     screenshot: Option<Screenshot>,
@@ -77,6 +84,7 @@ enum Msg {
     Sounds(SoundConfig),
     Preset(bar::Emission),
     Page(usize),
+    ToggleNotebook,
 }
 
 impl BassGymApp {
@@ -104,6 +112,9 @@ impl BassGymApp {
         );
 
         let state = AppState::load(state_path.as_deref());
+        let notebook_open =
+            state.notebook_open || std::env::var("BASS_GYM_NOTEBOOK").as_deref() == Ok("1");
+        let notebook_entry = state.notebook_entry;
         let mut slots: Vec<ExerciseSlot> = bg_exercises::all()
             .into_iter()
             .map(|et| ExerciseSlot::new(et, &store))
@@ -155,6 +166,10 @@ impl BassGymApp {
             screenshot: Screenshot::from_env(),
             demo_started: None,
             app_theme: ThemeCache::default(),
+            notebook_theme: ThemeCache::default(),
+            notebook_open,
+            notebook: notebook::Model::default(),
+            notebook_entry,
         };
         if std::env::var_os("BASS_GYM_FAKE_SESSION").is_some()
             && let Some(slot) = app.slots.get_mut(app.selected)
@@ -247,6 +262,8 @@ impl BassGymApp {
                 .map(|s| (s.et.id().to_owned(), s.et.save_preset()))
                 .collect(),
             prefs_window: self.prefs_window,
+            notebook_open: self.notebook_open,
+            notebook_entry: self.notebook.selected.or(self.notebook_entry),
         }
         .save(path);
     }
@@ -254,7 +271,10 @@ impl BassGymApp {
     /// Carries out what the views asked.
     fn update(&mut self, msg: Msg) {
         match msg {
-            Msg::Select(i) => self.selected = i,
+            Msg::Select(i) => {
+                self.selected = i;
+                self.close_notebook();
+            }
             Msg::OpenPreferences => self.open_preferences(&self.ctx.clone()),
             Msg::Sounds(s) => {
                 self.settings.set(pages::SOUNDS, &s);
@@ -267,6 +287,30 @@ impl BassGymApp {
                 }
             }
             Msg::Page(i) => self.page = i,
+            Msg::ToggleNotebook => {
+                if self.notebook_open {
+                    self.close_notebook();
+                } else {
+                    self.notebook_open = true;
+                    if self.notebook.store.is_some() {
+                        notebook::dispatch(
+                            &mut self.notebook,
+                            &mut self.engine,
+                            [notebook::Msg::Rescan],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Closes the notebook, stopping its playback.
+    fn close_notebook(&mut self) {
+        self.notebook_open = false;
+        if self.notebook.playing.is_some() {
+            self.engine.stop_session();
+            self.engine.release_replay();
+            self.notebook.playing = None;
         }
     }
 
@@ -296,6 +340,7 @@ impl BassGymApp {
             exercises: &exercises,
             selected: self.selected,
             running: self.slots.iter().any(|s| s.et.is_running()),
+            notebook_open: self.notebook_open,
             status: self.engine.status(),
             xruns: self.engine.xruns(),
             sounds: &sounds,
@@ -306,8 +351,58 @@ impl BassGymApp {
                 sidebar::Emission::Select(i) => Msg::Select(i),
                 sidebar::Emission::OpenPreferences => Msg::OpenPreferences,
                 sidebar::Emission::Sounds(s) => Msg::Sounds(s),
+                sidebar::Emission::ToggleNotebook => Msg::ToggleNotebook,
             })
             .collect()
+    }
+
+    /// The notebook screen, with its own dispatch.
+    fn notebook_ui(&mut self, ui: &mut egui::Ui) {
+        if self.notebook.store.is_none()
+            && let Some(dir) = self.data_dir.clone()
+        {
+            self.notebook.pending_select = self.notebook_entry.take();
+            notebook::dispatch(
+                &mut self.notebook,
+                &mut self.engine,
+                [notebook::Msg::Open(dir)],
+            );
+        }
+        notebook::sync(&mut self.notebook, &mut self.engine);
+        if !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+        {
+            notebook::dispatch(
+                &mut self.notebook,
+                &mut self.engine,
+                [notebook::Msg::TogglePlay],
+            );
+        }
+        let theme = self.notebook_theme.get();
+        let mut out = Emit::new();
+        notebook::view(&mut self.notebook, &theme, ui, &mut out);
+        let msgs = out.into_vec();
+        notebook::dispatch(&mut self.notebook, &mut self.engine, msgs);
+        if let Some(id) = self.notebook.practice.take() {
+            self.practice_notebook_entry(id);
+        }
+        if self.notebook.playing.is_some() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Opens Notebook practice with `id`.
+    fn practice_notebook_entry(&mut self, id: Uuid) {
+        if let Some(i) = self
+            .slots
+            .iter()
+            .position(|s| s.et.id() == "notebook_practice")
+        {
+            self.selected = i;
+            self.slots[i].et.open_entry(id);
+        }
+        self.notebook_entry = Some(id);
+        self.close_notebook();
     }
 
     /// Opens the preferences window, or brings it to the front.
@@ -425,6 +520,10 @@ impl eframe::App for BassGymApp {
                 };
                 kit::show::<Tuner>(ui, "tuner", &props, &theme.tuner);
                 ui.add_space(theme.tuner_gap);
+                if self.notebook_open {
+                    self.notebook_ui(ui);
+                    return;
+                }
                 let demo_time = self.demo_time();
                 if let Some(slot) = self.slots.get_mut(self.selected) {
                     let roots: Vec<String> = self

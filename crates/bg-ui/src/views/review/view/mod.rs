@@ -96,6 +96,8 @@ mod tests {
             a4: 440.0,
             recording: Arc::new(Recorder::new(1024).finish(0.0, 0.0)),
             exercise: "test".into(),
+            exercise_name: "Test".into(),
+            notebook: None,
             settings: serde_json::Value::Null,
         });
         let theme = Theme::new(&Tokens::default());

@@ -2,9 +2,10 @@
 //!
 //! Locks: `chords` before `timing` when both are held, and one at a time where possible.
 
+use std::path::Path;
 use std::sync::MutexGuard;
 
-use bg_core::harmony::{Chord, Scale};
+use bg_core::harmony::{Chord, ChordChart, Scale};
 use bg_core::score::ScoreChord;
 use bg_core::scoring::harmony_grade;
 use bg_core::{BarPlan, Grade, Matcher, ScoringThresholds, SessionConfig, SessionStats};
@@ -15,12 +16,12 @@ use bg_ui::views::results::ResultsTab;
 use bg_ui::views::review::Review;
 use bg_ui::views::tap_tempo;
 
-use super::accompaniment::{ChordShared, lock_chords};
 use super::data::{BasicChordsData, resolve_progression};
-use super::model::Model;
+use super::model::{Kind, Model};
 use super::view::per_chord::{PerChord, Row};
 use super::view::status::ChordStatus;
 use super::view::strip::StripChord;
+use crate::accompaniment::{ChordShared, lock_chords, lock_targets};
 use crate::timing_session::{TimingShared, judge_time, last_time, lock, timing_meter};
 
 /// How long the last played note stays on the keyboard after it ends, in seconds.
@@ -35,6 +36,11 @@ pub struct Toolbar<'a> {
     pub session: &'a SessionConfig,
     /// For the progression and piano menus.
     pub data: &'a BasicChordsData,
+    pub kind: Kind,
+    /// Notebook practice's entry name and id, and where its notebook lives.
+    pub notebook_name: Option<&'a str>,
+    pub notebook_entry: Option<uuid::Uuid>,
+    pub data_dir: Option<&'a Path>,
     /// Seed of the last started session, if any.
     pub run_seed: Option<u64>,
     /// The progression menu's label: its numerals.
@@ -65,7 +71,7 @@ pub fn progression_label(chords: &[Chord], hide: bool) -> String {
     label
 }
 
-pub fn toolbar(m: &Model) -> Toolbar<'_> {
+pub fn toolbar<'a>(m: &'a Model, data_dir: Option<&'a Path>) -> Toolbar<'a> {
     let f = &m.frame;
     let status = f.running.then(|| {
         let shared = lock_chords(&m.chords);
@@ -90,6 +96,10 @@ pub fn toolbar(m: &Model) -> Toolbar<'_> {
         status,
         session: &m.data.session,
         data: &m.data,
+        kind: m.kind,
+        notebook_name: m.notebook.as_ref().map(|(_, name)| name.as_str()),
+        notebook_entry: m.data.notebook.as_ref().and_then(|s| s.entry),
+        data_dir,
         run_seed: m.run_seed,
         progression_label: progression_label(
             &shown_progression(m),
@@ -100,12 +110,14 @@ pub fn toolbar(m: &Model) -> Toolbar<'_> {
 
 pub struct Notices<'a> {
     pub error: Option<&'a str>,
+    pub notebook_error: Option<&'a str>,
     pub no_audio: bool,
 }
 
 pub fn notices(m: &Model) -> Notices<'_> {
     Notices {
         error: m.error.as_deref(),
+        notebook_error: m.notebook_error.as_deref(),
         no_audio: !m.frame.clock_running,
     }
 }
@@ -164,6 +176,8 @@ pub struct Live<'a> {
     pub grid_chords: Vec<(f64, f64, String)>,
     /// The chords under the live score.
     pub score_chords: Vec<ScoreChord>,
+    /// Notebook practice's upcoming pitched targets (time, MIDI).
+    pub targets: Vec<(f64, i32)>,
     pub prefs: &'a ViewPrefs,
     pub a4: f32,
     pub key: Scale,
@@ -173,12 +187,52 @@ pub struct Live<'a> {
 /// The progression to show: the running / last one, or a preview of the settings.
 fn shown_progression(m: &Model) -> Vec<Chord> {
     if m.has_results {
-        let p = lock_chords(&m.chords).progression.clone();
+        let p = lock_chords(&m.chords).chart.chords.clone();
         if !p.is_empty() {
             return p;
         }
     }
+    if m.kind == Kind::Notebook
+        && let Some((entry, _)) = &m.notebook
+    {
+        return entry.chart(m.data.session.key).chords;
+    }
     resolve_progression(&m.data, m.run_seed.unwrap_or(m.data.seed)).unwrap_or_default()
+}
+
+/// Notebook practice's preview: the entry's targets and chords before a session.
+fn notebook_preview(
+    m: &Model,
+    d: &BasicChordsData,
+) -> (Vec<BarPlan>, Matcher, Vec<(f64, f64, String)>) {
+    let Some((entry, _)) = &m.notebook else {
+        return (Vec::new(), Matcher::default(), Vec::new());
+    };
+    let key = d.session.key;
+    let cfg = SessionConfig {
+        count_in_bars: 0,
+        time_sig: entry.sig,
+        ..d.session.clone()
+    };
+    let source = entry.clone();
+    let (bars, matcher) = crate::timing_session::preview_targets(&cfg, false, |bar| {
+        bg_core::plan::planned(&source.targets_for_bar(bar, key))
+    });
+    let chart = entry.chart(key);
+    let mut labels = Vec::new();
+    for (i, bar) in bars.iter().enumerate() {
+        let beats = bar.beats.max(1) as f32;
+        let beat = bar.duration / beats as f64;
+        for (s, e, slot) in chart.segments(i as i64, beats) {
+            let chord = chart.chord_at(slot);
+            labels.push((
+                bar.start + s as f64 * beat,
+                bar.start + e as f64 * beat,
+                d.chord_label(chord),
+            ));
+        }
+    }
+    (bars, matcher, labels)
 }
 
 fn keyboard(m: &Model, now: f64) -> Keyboard {
@@ -286,21 +340,39 @@ pub fn live(m: &Model) -> Live<'_> {
             })
             .unzip();
         (Grid::Session(lock(&m.timing)), now, labels, chords)
+    } else if m.kind == Kind::Notebook {
+        let (bars, matcher, labels) = notebook_preview(m, d);
+        let start = bars.first().map_or(0.0, |b| b.start);
+        (Grid::Preview(bars, matcher), start, labels, Vec::new())
     } else {
         let (bars, matcher) = d.preview();
         let labels = if progression.is_empty() {
             Vec::new()
         } else {
+            let chart = ChordChart::uniform(
+                progression.clone(),
+                d.session.time_sig.num.max(1) as f32,
+                d.chord_length.bars(),
+            );
             let len = bars.first().map_or(2.0, |b| b.duration) * d.chord_length.bars() as f64;
             (0..8)
                 .map(|i| {
-                    let c = &progression[i % progression.len()];
+                    let c = chart.chord_at(i);
                     (i as f64 * len, (i + 1) as f64 * len, d.chord_label(c))
                 })
                 .collect()
         };
         let start = bars.first().map_or(0.0, |b| b.start);
         (Grid::Preview(bars, matcher), start, labels, Vec::new())
+    };
+    let targets = if m.kind == Kind::Notebook && m.has_results {
+        lock_targets(&m.targets)
+            .targets
+            .iter()
+            .map(|t| (t.time, t.midi as i32))
+            .collect()
+    } else {
+        Vec::new()
     };
     Live {
         wave_bins: if m.has_results {
@@ -317,6 +389,7 @@ pub fn live(m: &Model) -> Live<'_> {
         grid_now,
         grid_chords,
         score_chords,
+        targets,
         prefs: &f.view,
         a4: f.a4,
         key: d.session.key,
@@ -327,12 +400,14 @@ pub fn live(m: &Model) -> Live<'_> {
 /// The settings panels.
 pub struct Config<'a> {
     pub data: &'a BasicChordsData,
+    pub kind: Kind,
     pub editable: bool,
 }
 
 pub fn config(m: &Model) -> Config<'_> {
     Config {
         data: &m.data,
+        kind: m.kind,
         editable: !m.frame.running,
     }
 }
@@ -373,7 +448,7 @@ pub fn results(m: &Model) -> Results<'_> {
 
 /// Targets, hits and chord fit per progression step.
 pub fn per_chord(chords: &ChordShared, m: &Matcher, d: &BasicChordsData) -> Option<PerChord> {
-    if chords.progression.is_empty() || (m.expected.is_empty() && m.played.is_empty()) {
+    if chords.chart.chords.is_empty() || (m.expected.is_empty() && m.played.is_empty()) {
         return None;
     }
     let step_at = |time: f64| {
@@ -384,7 +459,8 @@ pub fn per_chord(chords: &ChordShared, m: &Matcher, d: &BasicChordsData) -> Opti
             .map(|s| s.step)
     };
     let mut rows: Vec<Row> = chords
-        .progression
+        .chart
+        .chords
         .iter()
         .map(|c| Row {
             label: d.chord_label(c),

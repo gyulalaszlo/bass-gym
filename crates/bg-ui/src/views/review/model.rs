@@ -38,6 +38,10 @@ pub struct Review {
     pub(crate) click: bool,
     pub(crate) chords: bool,
     pub(crate) log: bool,
+    /// Add the selected bars' audio with the notebook entry.
+    pub notebook_audio: bool,
+    /// How the last "Add to notebook" went: the text, and whether it worked.
+    pub(crate) notebook_message: Option<(String, bool)>,
     /// The running replay.
     pub(crate) replay: Option<ReplayHandle>,
     /// What to play once the running replay has stopped.
@@ -87,6 +91,8 @@ impl Review {
             click: true,
             chords: true,
             log: false,
+            notebook_audio: true,
+            notebook_message: None,
             replay: None,
             queued: None,
             markers: Vec::new(),

@@ -7,7 +7,7 @@ use bg_ui::views::tap_tempo::{self, TapTempo};
 
 use super::data::{BasicChordsData, resolve_progression};
 use super::effects::{Effect, Start};
-use super::model::Model;
+use super::model::{Kind, Model};
 use super::msg::Msg;
 use super::view::config::{piano, progression, scoring};
 
@@ -18,7 +18,23 @@ pub fn start(m: &Model) -> Result<Start, String> {
     } else {
         m.data.seed
     };
-    let progression = resolve_progression(&m.data, seed)?;
+    let notebook = if m.kind == Kind::Notebook {
+        Some(
+            m.notebook
+                .as_ref()
+                .map(|(entry, _)| entry.clone())
+                .ok_or_else(|| {
+                    "the notebook entry was deleted or moved out of the notebook".to_owned()
+                })?,
+        )
+    } else {
+        None
+    };
+    let progression = if notebook.is_some() {
+        Vec::new()
+    } else {
+        resolve_progression(&m.data, seed)?
+    };
     Ok(Start {
         data: m.data.clone(),
         progression,
@@ -28,6 +44,8 @@ pub fn start(m: &Model) -> Result<Start, String> {
         scoring: m.frame.scoring.clone(),
         timing: m.timing.clone(),
         chords: m.chords.clone(),
+        targets: m.targets.clone(),
+        notebook,
         max_recording_bytes: m.frame.max_recording_bytes,
     })
 }
@@ -54,6 +72,46 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Emit<Effect>) {
             if !m.has_results {
                 m.capture.clear();
                 m.review = None;
+            }
+        }
+        Msg::Entry(id) => {
+            if m.kind == Kind::Notebook {
+                edit(m, |d| {
+                    d.notebook.get_or_insert_default().entry = Some(id);
+                });
+                m.pending_entry_defaults = true;
+                m.loaded_entry = None;
+                m.notebook = None;
+                m.notebook_path = None;
+                m.notebook_modified = None;
+                m.notebook_error = None;
+            }
+        }
+        Msg::ScorePitch(on) => edit(m, |d| {
+            d.notebook.get_or_insert_default().score_pitch = on;
+        }),
+        Msg::EntryLoaded(result) => {
+            let id = m.data.notebook.as_ref().and_then(|s| s.entry);
+            m.loaded_entry = id;
+            match result {
+                Ok(loaded) => {
+                    if m.pending_entry_defaults {
+                        m.data.session.tempo = loaded.data.tempo;
+                        m.data.session.time_sig = loaded.data.sig;
+                        m.data.session.key = loaded.data.key;
+                        m.pending_entry_defaults = false;
+                    }
+                    m.notebook = Some((loaded.data, loaded.name));
+                    m.notebook_path = Some(loaded.path);
+                    m.notebook_modified = Some(loaded.modified);
+                    m.notebook_error = None;
+                }
+                Err(e) => {
+                    m.notebook = None;
+                    m.notebook_path = None;
+                    m.notebook_modified = None;
+                    m.notebook_error = Some(e);
+                }
             }
         }
         Msg::Recorded(r) => {
@@ -118,13 +176,16 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Emit<Effect>) {
             }
         }),
         Msg::Piano(e) => edit(m, |d| match e {
-            piano::Emission::Comp(c) => d.comp = c,
-            piano::Emission::Jazziness(v) => d.jazziness = v,
-            piano::Emission::Width(v) => d.width = v,
-            piano::Emission::CenterOctave(o) => d.center_octave = o,
-            piano::Emission::Humanize(v) => d.humanize = v,
-            piano::Emission::PianoVolume(v) => d.piano_volume = v,
-            piano::Emission::Release(v) => d.release = v,
+            piano::Emission::Comp(c) => d.piano.comp = c,
+            piano::Emission::Jazziness(v) => d.piano.jazziness = v,
+            piano::Emission::Width(v) => d.piano.width = v,
+            piano::Emission::CenterOctave(o) => d.piano.center_octave = o,
+            piano::Emission::Humanize(v) => d.piano.humanize = v,
+            piano::Emission::PianoVolume(v) => d.piano.piano_volume = v,
+            piano::Emission::Velocity(v) => d.piano.velocity = v,
+            piano::Emission::PlayTargets(on) => d.piano.play_targets = on,
+            piano::Emission::TargetVelocity(v) => d.piano.target_velocity = v,
+            piano::Emission::Release(v) => d.piano.release = v,
             piano::Emission::Keyboard(k) => d.keyboard = k,
         }),
         Msg::Scoring(e) => edit(m, |d| match e {
@@ -162,7 +223,9 @@ mod tests {
     use super::*;
     use crate::basic_chords::data::{FixedSource, ProgressionKind};
     use crate::basic_chords::model::Frame;
+    use crate::basic_chords::msg::LoadedEntry;
     use bg_audio::SessionId;
+    use bg_core::notebook::EntryData;
 
     fn send(m: &mut Model, msg: Msg) -> Vec<Effect> {
         let mut fx = Emit::new();
@@ -225,12 +288,78 @@ mod tests {
             },
         );
         assert_eq!(m.run_seed, Some(5));
-        let same = m.data.jazziness;
+        let same = m.data.piano.jazziness;
         send(&mut m, Msg::Piano(piano::Emission::Jazziness(same)));
         assert!(m.has_results, "no change, nothing dropped");
         send(&mut m, Msg::Piano(piano::Emission::Jazziness(0.9)));
         assert!(!m.has_results);
         assert_eq!(m.run_seed, None);
+    }
+
+    fn loaded(data: EntryData) -> LoadedEntry {
+        LoadedEntry {
+            data,
+            name: "Idea".into(),
+            path: std::path::PathBuf::from("idea.json"),
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn entry_loaded_copies_tempo_sig_and_key_once() {
+        use bg_core::TimeSignature;
+        use bg_core::harmony::{Mode, Scale};
+        let mut m = ready();
+        m.kind = Kind::Notebook;
+        m.data.notebook = Some(super::super::data::NotebookSettings {
+            entry: Some(uuid::Uuid::new_v4()),
+            ..Default::default()
+        });
+        m.pending_entry_defaults = true;
+        let key = Scale {
+            root: 7,
+            mode: Mode::Dorian,
+        };
+        let entry = EntryData {
+            tempo: 77.0,
+            sig: TimeSignature { num: 3, den: 4 },
+            key,
+            ..Default::default()
+        };
+        send(&mut m, Msg::EntryLoaded(Ok(loaded(entry.clone()))));
+        assert_eq!(m.data.session.tempo, 77.0);
+        assert_eq!(m.data.session.time_sig, TimeSignature { num: 3, den: 4 });
+        assert_eq!(m.data.session.key, key);
+        assert!(!m.pending_entry_defaults);
+        assert_eq!(m.notebook_path, Some(std::path::PathBuf::from("idea.json")));
+        // A later load doesn't overwrite the user's tempo and key.
+        send(
+            &mut m,
+            Msg::EntryLoaded(Ok(loaded(EntryData {
+                tempo: 100.0,
+                ..entry
+            }))),
+        );
+        assert_eq!(m.data.session.tempo, 77.0);
+    }
+
+    #[test]
+    fn a_failed_entry_load_is_not_retried_every_frame() {
+        let mut m = ready();
+        m.kind = Kind::Notebook;
+        let id = uuid::Uuid::new_v4();
+        m.data.notebook = Some(super::super::data::NotebookSettings {
+            entry: Some(id),
+            ..Default::default()
+        });
+        m.loaded_entry = None;
+        send(&mut m, Msg::EntryLoaded(Err("gone".into())));
+        assert_eq!(m.loaded_entry, Some(id));
+        assert_eq!(
+            m.loaded_entry,
+            m.data.notebook.as_ref().and_then(|s| s.entry)
+        );
+        assert!(m.notebook_path.is_none());
     }
 
     #[test]

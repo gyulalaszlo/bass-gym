@@ -11,13 +11,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use bg_audio::{Recording, Slot};
 use bg_core::music::freq_to_midi;
 use bg_core::score::ScoreChord;
 use bg_core::scoring::Grade;
 use bg_core::{BarPlan, Matcher};
-use bg_sound::SoundKind;
+use bg_sound::{SampleBuffer, SoundKind};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -421,20 +421,49 @@ fn click_name(k: bg_core::ClickKind) -> &'static str {
     }
 }
 
-fn write_audio(path: &Path, input: &ReportInput, region: &Region) -> Result<()> {
+/// Writes the recording's audio between transport times `from` and `to` as a mono f32
+/// WAV. The one WAV writer, used by reports and by the notebook's clips.
+pub fn write_clip(path: &Path, recording: &Recording, from: f64, to: f64) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
-        sample_rate: input.recording.audio.sample_rate() as u32,
+        sample_rate: recording.audio.sample_rate() as u32,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
     let mut wav = hound::WavWriter::create(path, spec)?;
-    let audio = &input.recording.audio;
-    for s in audio.copy_range(region.first_sample, region.last_sample) {
+    let first = recording.sample_at(from);
+    let last = recording.sample_at(to);
+    for s in recording.audio.copy_range(first, last) {
         wav.write_sample(s)?;
     }
     wav.finalize()?;
     Ok(())
+}
+
+/// Reads a mono WAV back, as float samples at its own sample rate.
+pub fn read_clip(path: &Path) -> Result<SampleBuffer> {
+    let mut reader = hound::WavReader::open(path)?;
+    let spec = reader.spec();
+    ensure!(spec.channels == 1, "expected a mono WAV");
+    let samples: Vec<f32> = if spec.sample_format == hound::SampleFormat::Float {
+        reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?
+    } else {
+        match spec.bits_per_sample {
+            16 => reader
+                .samples::<i16>()
+                .map(|s| s.map(|v| v as f32 / 32_768.0))
+                .collect::<Result<Vec<_>, _>>()?,
+            32 => reader
+                .samples::<i32>()
+                .map(|s| s.map(|v| v as f32 / 2_147_483_648.0))
+                .collect::<Result<Vec<_>, _>>()?,
+            bits => bail!("unsupported WAV format: {bits} bit integer samples"),
+        }
+    };
+    Ok(SampleBuffer::from_samples(
+        &samples,
+        spec.sample_rate as f32,
+    ))
 }
 
 /// A folder name not yet taken in `parent`.
@@ -543,7 +572,13 @@ pub fn export(input: &ReportInput, reports_dir: &Path) -> Result<Exported> {
 
     let region = Region::new(&input.recording, input.from, input.to);
     if input.recording.has_audio() {
-        write_audio(&folder.join(AUDIO_FILE), input, &region).context("writing the audio")?;
+        write_clip(
+            &folder.join(AUDIO_FILE),
+            &input.recording,
+            region.start,
+            region.end,
+        )
+        .context("writing the audio")?;
     }
     let json = serde_json::to_vec_pretty(&report(input, &region))?;
     fs::write(folder.join(JSON_FILE), json).context("writing the report")?;
@@ -713,6 +748,21 @@ mod tests {
             .read_to_end(&mut stored)
             .unwrap();
         assert_eq!(stored, json);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clips_round_trip_through_a_wav() {
+        let dir = scratch("clip");
+        fs::create_dir_all(&dir).unwrap();
+        let i = input();
+        let path = dir.join("clip.wav");
+        write_clip(&path, &i.recording, 102.0, 104.0).unwrap();
+        let clip = read_clip(&path).unwrap();
+        assert_eq!(clip.sample_rate(), SR);
+        assert_eq!(clip.end(), 2000);
+        assert!((clip.get(0) - 2000.0 / 6000.0).abs() < 1e-6);
+        assert!((clip.get(1999) - 3999.0 / 6000.0).abs() < 1e-6);
         fs::remove_dir_all(dir).unwrap();
     }
 

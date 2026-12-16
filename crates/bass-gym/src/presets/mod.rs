@@ -2,11 +2,9 @@
 //!
 //! - `slot.rs`: an exercise type with its presets, and the store operations.
 //! - `bar.rs`: the preset bar, a kit component that emits what to do.
-//! - `browser.rs`: the bar's column folder browser, a view.
 //! - [`run`] carries out the bar's emissions on a slot and the store.
 
 pub mod bar;
-mod browser;
 mod slot;
 
 use bg_core::preset::PresetStore;

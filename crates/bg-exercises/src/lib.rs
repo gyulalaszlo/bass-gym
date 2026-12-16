@@ -1,6 +1,7 @@
 //! Exercise types. To add one: implement [`bg_ui::ExerciseType`] in a new module and
 //! list it in [`all`].
 
+pub mod accompaniment;
 pub mod basic_chords;
 pub mod basic_scales;
 pub mod basic_timing;
@@ -16,5 +17,6 @@ pub fn all() -> Vec<Box<dyn ExerciseType>> {
         Box::new(basic_timing::BasicTiming::default()),
         Box::new(basic_timing::BasicTiming::scales()),
         Box::new(basic_chords::BasicChords::default()),
+        Box::new(basic_chords::BasicChords::notebook()),
     ]
 }

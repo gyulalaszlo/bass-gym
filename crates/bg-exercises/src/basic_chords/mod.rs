@@ -13,7 +13,6 @@
 //!
 //! This file only connects them to [`ExerciseType`], and keeps the preset migrations.
 
-pub mod accompaniment;
 mod data;
 mod effects;
 mod model;
@@ -34,11 +33,15 @@ use bg_ui::kit::{self, Emit, ThemeCache};
 use bg_ui::widgets::toolbar::Toolbar;
 use bg_ui::{ExerciseCtx, ExerciseType, PreferencePage, egui, icons};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
+pub use crate::accompaniment::{KeyboardOptions, PianoSettings};
 pub use data::{
-    BasicChordsData, ChordLength, FixedSource, KeyboardOptions, ProgressionKind,
+    BasicChordsData, ChordLength, FixedSource, NotebookSettings, ProgressionKind,
     ProgressionSettings, ScoringOptions, resolve_progression,
 };
+pub use effects::notebook_session;
+pub use model::Kind;
 
 use effects::Effect;
 use model::Model;
@@ -48,10 +51,6 @@ use theme::Theme;
 
 use crate::fake_session::{self, Demo};
 use crate::timing_session::lock;
-
-/// The exercise's id, kept from the "Chord interaction" preview so its presets still
-/// apply. Never change it: presets and settings are stored under it.
-const ID: &str = "diatonic_chords";
 
 #[derive(Default)]
 pub struct BasicChords {
@@ -81,6 +80,14 @@ impl kit::Program for Screen {
 }
 
 impl BasicChords {
+    /// Notebook practice: a Kind of Basic chords that practises a notebook entry.
+    pub fn notebook() -> Self {
+        let mut s = Self::default();
+        s.model.kind = Kind::Notebook;
+        s.model.data.notebook = Some(NotebookSettings::default());
+        s
+    }
+
     /// Handles `msgs`, then repaints `ui` if there were any, since the views showed the
     /// state before them.
     fn dispatch(
@@ -190,23 +197,40 @@ impl PresetSchema for BasicChords {
 
 impl ExerciseType for BasicChords {
     fn id(&self) -> &'static str {
-        ID
+        self.model.kind.id()
     }
 
     fn name(&self) -> &'static str {
-        "Basic chords"
+        match self.model.kind {
+            Kind::Chords => "Basic chords",
+            Kind::Notebook => "Notebook practice",
+        }
     }
 
     fn icon(&self) -> &'static str {
-        icons::PIANO_KEYS
+        match self.model.kind {
+            Kind::Chords => icons::PIANO_KEYS,
+            Kind::Notebook => icons::NOTEBOOK,
+        }
     }
 
     fn description(&self) -> &'static str {
-        "A keyboard player comps a progression; play chord-compatible notes on the groove."
+        match self.model.kind {
+            Kind::Chords => {
+                "A keyboard player comps a progression; play chord-compatible notes on the groove."
+            }
+            Kind::Notebook => {
+                "Practise a notebook entry: its notes and chords, with the comping piano."
+            }
+        }
     }
 
     fn default_preset(&self) -> Value {
-        serde_json::to_value(BasicChordsData::default()).unwrap_or_default()
+        let mut data = BasicChordsData::default();
+        if self.model.kind == Kind::Notebook {
+            data.notebook = Some(NotebookSettings::default());
+        }
+        serde_json::to_value(data).unwrap_or_default()
     }
 
     fn save_preset(&self) -> Value {
@@ -221,6 +245,14 @@ impl ExerciseType for BasicChords {
 
     fn is_running(&self) -> bool {
         lock(&self.model.timing).running
+    }
+
+    fn open_entry(&mut self, id: Uuid) -> bool {
+        if self.model.kind != Kind::Notebook {
+            return false;
+        }
+        self.update_only(Msg::Entry(id));
+        true
     }
 
     fn preference_pages(&self) -> Vec<Box<dyn PreferencePage>> {
@@ -238,7 +270,12 @@ impl ExerciseType for BasicChords {
 
         let theme = self.theme.get();
         let mut out = Emit::new();
-        view::toolbar::toolbar(&props::toolbar(&self.model), &theme, tb, &mut out);
+        view::toolbar::toolbar(
+            &props::toolbar(&self.model, ctx.data_dir),
+            &theme,
+            tb,
+            &mut out,
+        );
         self.dispatch(ctx.engine, Some(&ui), out);
     }
 

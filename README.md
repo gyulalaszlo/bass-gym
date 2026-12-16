@@ -42,8 +42,8 @@ Settings, presets, session state and the window geometry (`window.ron`) are stor
 | `bg-audio` | cpal streams, shared transport clock, sample-accurate output scheduler, analysis worker, `SessionLogic` trait, latency calibration |
 | `bg-report` | Bug reports: a region of a recorded session as WAV, JSON and MIDI, in a folder and a zip |
 | `bg-ui` | ECAM-style themes, `ExerciseType` / `PreferencePage` plug-in traits, settings store, shared widgets (tuner, beat grid, piano keyboard, tempo + groove panel, results, score, waveform marker editor) |
-| `bg-exercises` | exercise types: Basic timing, Basic scales, Basic chords; `TimingSession` + `Accompaniment` for backing tracks |
-| `bass-gym` | app shell: sidebar, preset bar, preferences window |
+| `bg-exercises` | exercise types: Basic timing, Basic scales, Basic chords and Notebook practice; `TimingSession` + `Accompaniment`, and the shared piano comping / pitched targets |
+| `bass-gym` | app shell: sidebar, preset bar, notebook screen, preferences window |
 | `sf2pack` | tool: packs multi-sampled FLAC recordings into SoundFonts |
 | `icongen` | tool: renders the app icon (`cargo icon`) |
 
@@ -61,7 +61,7 @@ The packer cuts the silence before each attack (so notes sound on time), trims t
 
 At startup the app registers every `.sf2` in, in this order: the user's folder (`<config dir>/soundfonts`), `soundfonts/` next to the executable, `../Resources/soundfonts` (macOS app bundle) and `assets/soundfonts` in the source tree. When packaging, copy `assets/soundfonts` next to the executable (or into the bundle's `Resources`). Fonts load on first use; the first preset of each file is played.
 
-Debugging aid: `BASS_GYM_SCREENSHOT=<file.ppm>` saves the window after 2 s and quits; `BASS_GYM_SIZE=<w>x<h>`, `BASS_GYM_EXERCISE=<id>` and `BASS_GYM_PREFS=<page id>` set up what is shown (in screenshot mode the preferences are drawn inside the main window). `BASS_GYM_FAKE_SESSION=1` runs a made-up session and opens its Score + Audio tab (`=editor` goes on to the marker editor, `=grid` shows the beat grid instead). `BASS_GYM_DEMO=1` plays that session in real time instead, and `BASS_GYM_RECORD=<dir>` saves every frame as a PNG (see `scripts/readme-media.sh`).
+Debugging aid: `BASS_GYM_SCREENSHOT=<file.ppm>` saves the window after 2 s and quits; `BASS_GYM_SIZE=<w>x<h>`, `BASS_GYM_EXERCISE=<id>` (`basic_timing`, `basic_scales`, `diatonic_chords`, `notebook_practice`) and `BASS_GYM_PREFS=<page id>` set up what is shown (in screenshot mode the preferences are drawn inside the main window). `BASS_GYM_NOTEBOOK=1` opens the notebook screen at start. `BASS_GYM_FAKE_SESSION=1` runs a made-up session and opens its Score + Audio tab (`=editor` goes on to the marker editor, `=grid` shows the beat grid instead). `BASS_GYM_DEMO=1` plays that session in real time instead, and `BASS_GYM_RECORD=<dir>` saves every frame as a PNG (see `scripts/readme-media.sh`).
 
 ## Extending
 

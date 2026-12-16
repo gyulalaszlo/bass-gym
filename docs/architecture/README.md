@@ -31,8 +31,8 @@ Dependencies point one way:
 | `bg-report` | Bug reports: WAV, JSON, MIDI and zip of a recording's region | bg-core, bg-audio, bg-sound |
 | `bg-layout` | The layout DSL: XML layout trees, their solver, hot reload, and the build-script code generator | egui, quick-xml |
 | `bg-ui` | Themes, the component kit, `ExerciseType` / `PreferencePage` traits, `SettingsStore`, views and widgets | bg-core, bg-audio, bg-report, bg-layout |
-| `bg-exercises` | Basic timing, Basic scales, Basic chords, `TimingSession`, `Accompaniment` | bg-core, bg-dsp, bg-audio, bg-sound, bg-ui |
-| `bass-gym` | App shell, preference pages, directories | all of the above |
+| `bg-exercises` | Basic timing, Basic scales, Basic chords, Notebook practice, `TimingSession`, `Accompaniment`, the shared accompaniment module | bg-core, bg-dsp, bg-audio, bg-sound, bg-ui |
+| `bass-gym` | App shell, the notebook screen, preference pages, directories | all of the above |
 | `sf2pack` | FLAC to SF2 packing tool | standalone (dev-dep of bg-sound) |
 | `icongen` | Renders `assets/icon/*.svg` into `AppIcon.icns` and `icon-256.png` | standalone (resvg, macOS `iconutil`) |
 
@@ -81,7 +81,8 @@ Handled in `bass-gym/src/app/` (`mod.rs`, `screenshot.rs`) and `main.rs`:
 |---|---|
 | `BASS_GYM_SCREENSHOT=<file.ppm>` | Saves the window after 2 s and quits |
 | `BASS_GYM_SIZE=<w>x<h>` | Fixed window size |
-| `BASS_GYM_EXERCISE=<id>` | Exercise shown (`basic_timing`, `basic_scales`, `diatonic_chords`) |
+| `BASS_GYM_EXERCISE=<id>` | Exercise shown (`basic_timing`, `basic_scales`, `diatonic_chords`, `notebook_practice`) |
+| `BASS_GYM_NOTEBOOK=1` | Opens the notebook screen at start |
 | `BASS_GYM_PREFS=<page id>` | Opens a preferences page (drawn in the main window in screenshot mode) |
 | `BASS_GYM_FAKE_SESSION=1` | Runs `bg-exercises/src/fake_session.rs` and opens the Score + Audio tab; `=editor` opens the marker editor too, `=stats` the Statistics tab, `=grid` leaves the results closed to show the beat grid |
 | `BASS_GYM_DEMO=1` | Plays the same fake session in real time, silently, through the live beat grid (Basic timing, scales and chords); `=results` opens the results when it ends |

@@ -57,6 +57,10 @@ pub struct ReviewInput {
     pub recording: Arc<Recording>,
     /// The exercise's id.
     pub exercise: String,
+    /// The exercise's display name, for notebook entry names.
+    pub exercise_name: String,
+    /// The notebook directory, when "Add to notebook" is available.
+    pub notebook: Option<std::path::PathBuf>,
     /// Settings to put in reports; see [`report_settings`].
     pub settings: serde_json::Value,
 }

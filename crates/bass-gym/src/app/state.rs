@@ -17,6 +17,9 @@ pub struct AppState {
     pub working: HashMap<String, Value>,
     /// Preferences window position and size (logical points).
     pub prefs_window: Option<WindowGeometry>,
+    /// The notebook screen was open, and the entry it showed.
+    pub notebook_open: bool,
+    pub notebook_entry: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

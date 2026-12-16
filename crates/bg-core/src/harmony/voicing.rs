@@ -326,7 +326,13 @@ mod tests {
     fn diatonic(mode: Mode, size: u8) -> Vec<Chord> {
         let scale = Scale { root: 5, mode };
         (0..7)
-            .map(|d| scale.realize(ChordSpec { degree: d, size }))
+            .map(|d| {
+                scale.realize(ChordSpec {
+                    degree: d,
+                    size,
+                    ..Default::default()
+                })
+            })
             .collect()
     }
 
@@ -391,7 +397,13 @@ mod tests {
             for size in 3..=7 {
                 for j in [0.0, 0.3, 0.6, 0.9] {
                     let chords: Vec<Chord> = (0..7)
-                        .map(|d| scale.realize(ChordSpec { degree: d, size }))
+                        .map(|d| {
+                            scale.realize(ChordSpec {
+                                degree: d,
+                                size,
+                                ..Default::default()
+                            })
+                        })
                         .collect();
                     for (c, v) in chords.iter().zip(chain(&chords, j)) {
                         assert!(
@@ -418,7 +430,13 @@ mod tests {
     fn voice_leading_moves_less_than_root_position() {
         let chords: Vec<Chord> = [1, 4, 0, 0]
             .iter()
-            .map(|&d| C.realize(ChordSpec { degree: d, size: 4 }))
+            .map(|&d| {
+                C.realize(ChordSpec {
+                    degree: d,
+                    size: 4,
+                    ..Default::default()
+                })
+            })
             .collect();
         let led = chain(&chords, 0.3);
         let rh = |v: &Vec<u8>| {

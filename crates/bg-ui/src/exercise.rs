@@ -7,6 +7,7 @@ use bg_audio::AudioEngine;
 use bg_core::ScoringThresholds;
 use bg_core::preset::PresetSchema;
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::prefs::PreferencePage;
 use crate::settings::SettingsStore;
@@ -48,6 +49,12 @@ pub trait ExerciseType: PresetSchema {
 
     /// Whether a session is running; presets can't be switched meanwhile.
     fn is_running(&self) -> bool {
+        false
+    }
+
+    /// Opens a notebook entry in this exercise, returning whether it took it. It only
+    /// records the id here: its next `sync` (which has the data dir) loads the entry.
+    fn open_entry(&mut self, _id: Uuid) -> bool {
         false
     }
 

@@ -16,3 +16,4 @@ anyhow.workspace = true
 log.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
+uuid.workspace = true

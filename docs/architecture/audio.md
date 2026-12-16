@@ -178,6 +178,9 @@ reopen the devices.
 - `SampleWriter` keeps ~1 s blocks and drops the oldest past the cap, with min/max peaks
   built while writing. Memory grows with the session. `SampleBuffer` is the finished,
   immutable audio; indices are absolute, so they stay valid after overwriting.
+- `Recording::from_clip(audio, sounds, end)` makes a recording from an audio clip and
+  logged sounds (one anchor, no latency or levels), for replaying something that wasn't
+  captured live: the notebook's playback and its WAV clip.
 - `Recording::time_of` / `sample_at` use anchors of `sample -> offset + n/sr - latency`,
   stored every 0.25 s and whenever the mapping moves by over 1 ms, so markers match note
   times by construction. Recorder indices differ from `Analysis.consumed` once silence

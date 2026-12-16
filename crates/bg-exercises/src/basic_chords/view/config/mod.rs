@@ -1,7 +1,7 @@
 //! The settings: the Scoring section, then the groove panel. The Progression and Piano
 //! sections are views too, shown in the toolbar's menus (`view/toolbar.rs`).
 
-pub mod piano;
+pub use crate::accompaniment::view as piano;
 pub mod progression;
 pub mod scoring;
 
@@ -15,6 +15,9 @@ use crate::basic_chords::props;
 use crate::basic_chords::theme::Theme;
 
 pub fn config(p: &props::Config, theme: &Theme, ui: &mut Ui, out: &mut Emit<Msg>) {
+    if p.kind == crate::basic_chords::Kind::Notebook {
+        return;
+    }
     let d = p.data;
     ui.add_enabled_ui(p.editable, |ui| {
         ui.set_max_width(theme.metrics.column_width);

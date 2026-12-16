@@ -21,6 +21,8 @@ pub enum Msg {
         dialog_open: bool,
     },
     ExportDone(Result<Exported, String>),
+    /// The selected bars were added to the notebook (the entry's name on success).
+    NotebookAdded(Result<String, String>),
 
     // From the view.
     /// Play / stop the selected bars (the button, or Space).
@@ -47,6 +49,10 @@ pub enum Msg {
     ReportNotes(String),
     /// Export the selected bars as a report into this data folder.
     Export(PathBuf),
+    /// Add the selected bars to the notebook.
+    AddToNotebook,
+    /// Add the selected bars' audio too.
+    NotebookAudio(bool),
     /// The export folder's path was copied.
     Copied,
     OpenFolder,

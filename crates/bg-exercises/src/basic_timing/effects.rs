@@ -6,7 +6,8 @@ use bg_ui::kit::Emit;
 use bg_ui::views::review;
 
 use super::msg::Msg;
-use crate::basic_scales::{self, ScaleTargets, SharedScale, Walker};
+use crate::accompaniment::{PitchedTargets, SharedTargets};
+use crate::basic_scales::{self, Walker};
 use crate::timing_session::{SharedTiming, TimingSession};
 
 pub enum Effect {
@@ -28,7 +29,7 @@ pub struct Start {
 /// Basic scales' part of a start: where its targets go, the notes and the reference
 /// tuning to judge by.
 pub struct ScaleStart {
-    pub shared: SharedScale,
+    pub shared: SharedTargets,
     pub walker: Walker,
     pub a4: f32,
 }
@@ -38,7 +39,9 @@ pub fn run(effect: Effect, engine: &mut AudioEngine, out: &mut Emit<Msg>) {
         Effect::Start(s) => {
             let logic = match s.scale {
                 Some(sc) => {
-                    let targets = ScaleTargets::new(sc.walker, sc.a4, sc.shared);
+                    let mut walker = sc.walker;
+                    let targets =
+                        PitchedTargets::new(Box::new(move |bar| walker.bar(bar)), sc.a4, sc.shared);
                     TimingSession::with_accompaniment(
                         s.cfg,
                         s.scoring,

@@ -15,7 +15,8 @@ use bg_ui::views::tap_tempo;
 
 use super::model::{Model, ViewOptions};
 use super::view::status::Status;
-use crate::basic_scales::{self, lock_scale};
+use crate::accompaniment::{at, lock_targets};
+use crate::basic_scales;
 use crate::timing_session::{TimingShared, last_time, lock, preview, timing_meter};
 
 pub struct Toolbar<'a> {
@@ -132,7 +133,7 @@ pub fn main(m: &Model) -> Main<'_> {
     // Scale targets before the timing lock: never hold both.
     let (preview, targets) = match (m.has_results, walker) {
         (true, None) => (None, Vec::new()),
-        (true, Some(_)) => (None, lock_scale(&m.scale).targets.clone()),
+        (true, Some(_)) => (None, lock_targets(&m.scale).targets.clone()),
         (false, None) => (Some(preview(&m.data.session)), Vec::new()),
         (false, Some(w)) => {
             let (p, t) = basic_scales::preview(&m.data.session, w);
@@ -160,7 +161,7 @@ pub fn main(m: &Model) -> Main<'_> {
         .collect();
     let score_targets = targets.iter().map(|t| (t.time, t.midi as i32)).collect();
     let neck = m.scales().map(|s| {
-        let (target, next) = basic_scales::at(&targets, grid_now);
+        let (target, next) = at(&targets, grid_now);
         let root = key.root % 12;
         let mut tones = [false; 12];
         for i in s.intervals(&key) {

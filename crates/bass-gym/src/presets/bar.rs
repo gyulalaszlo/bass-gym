@@ -9,11 +9,11 @@ use bg_ui::egui::{self, Color32, RichText, Ui};
 use bg_ui::icons;
 use bg_ui::kit::{self, Component, Emit};
 use bg_ui::theme::Tokens;
+use bg_ui::views::folder_browser::{self, Browser};
+use bg_ui::views::tags::parse_tags;
 use bg_ui::widgets::button::{button, selectable};
 use bg_ui::widgets::controls::dropdown_sized;
 use uuid::Uuid;
-
-use super::browser::{self, Browser};
 
 pub struct PresetBar;
 
@@ -100,7 +100,7 @@ pub struct Theme {
     /// The browser's share of the selector width.
     pub browser_share: f32,
     pub changes_height: f32,
-    pub browser: browser::Theme,
+    pub browser: folder_browser::Theme,
 }
 
 impl From<&Tokens> for Theme {
@@ -119,7 +119,7 @@ impl From<&Tokens> for Theme {
             buttons_guess: 640.0,
             browser_share: 0.4,
             changes_height: 160.0,
-            browser: browser::Theme::default(),
+            browser: folder_browser::Theme::default(),
         }
     }
 }
@@ -148,7 +148,7 @@ impl Component for PresetBar {
                 let width = (ui.available_width() - buttons_w - 2.0 * ui.spacing().item_spacing.x)
                     .max(2.0 * theme.min_selector);
                 let browser_w = (width * theme.browser_share).max(theme.min_selector);
-                let props = browser::Props {
+                let props = folder_browser::Props {
                     roots: p.roots,
                     folders: p.folders,
                     selected: p.folder,
@@ -401,17 +401,6 @@ fn edit_dialog(draft: &Draft, p: &Props, theme: &Theme, ui: &mut Ui, out: &mut E
     });
 }
 
-/// `"jazz, slow ,, jazz"` → `["jazz", "slow"]`.
-fn parse_tags(text: &str) -> Vec<String> {
-    let mut tags: Vec<String> = Vec::new();
-    for t in text.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-        if !tags.iter().any(|x| x == t) {
-            tags.push(t.to_owned());
-        }
-    }
-    tags
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,6 +446,5 @@ mod tests {
         };
         send(&mut s, Msg::Open(State::Edit(draft.clone())));
         assert_eq!(s, State::Edit(draft));
-        assert_eq!(parse_tags("jazz, slow ,, jazz"), ["jazz", "slow"]);
     }
 }

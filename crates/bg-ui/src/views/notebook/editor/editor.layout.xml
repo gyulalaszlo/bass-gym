@@ -1,0 +1,11 @@
+<!--
+  One row of the notebook editor: the chord lane above the staff, then the trim handles.
+  The row's width is the row's bars; inputs come from layout.rs.
+-->
+<layout name="NotebookEditor">
+  <vstack>
+    <slot name="chords" height="chord_height"/>
+    <slot name="staff" height="staff_height"/>
+    <slot name="trim" height="trim_height"/>
+  </vstack>
+</layout>

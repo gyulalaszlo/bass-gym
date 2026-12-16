@@ -21,6 +21,8 @@ pub struct Props<'a> {
     pub selected: usize,
     /// A session runs: the other exercises can't be picked.
     pub running: bool,
+    /// The notebook screen is open.
+    pub notebook_open: bool,
     pub status: &'a EngineStatus,
     pub xruns: u32,
     pub sounds: &'a SoundConfig,
@@ -31,6 +33,7 @@ pub enum Emission {
     OpenPreferences,
     /// Monitoring was changed here.
     Sounds(SoundConfig),
+    ToggleNotebook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +124,18 @@ impl View for Sidebar {
                 .clicked()
             {
                 out.send(Emission::OpenPreferences);
+            }
+            ui.add_space(monitor_gap);
+            let notebook = ui.add_enabled(
+                !p.running,
+                selectable(p.notebook_open, format!("{}  NOTEBOOK", icons::NOTEBOOK))
+                    .min_size(vec2(ui.available_width(), theme.button_height)),
+            );
+            if notebook
+                .on_hover_text("The notebook of riffs and ideas")
+                .clicked()
+            {
+                out.send(Emission::ToggleNotebook);
             }
             ui.add_space(status_gap);
             let st = p.status;

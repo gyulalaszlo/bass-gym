@@ -561,6 +561,7 @@ dependencies = [
  "rand_chacha",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -616,6 +617,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "uuid",
 ]
 
 [[package]]

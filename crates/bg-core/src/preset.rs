@@ -158,6 +158,89 @@ impl PresetStore {
         let root = self.roots.get(root).unwrap_or(&self.roots[0]);
         root.join(folder).join(format!("{}.json", envelope.id))
     }
+
+    /// Creates `rel` under root `root` (and any parents), returning its path.
+    pub fn create_folder(&self, root: usize, rel: &Path) -> Result<PathBuf, PresetError> {
+        let dir = self.root(root).join(rel);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    /// Moves `<uuid>.json` (and any `<uuid>.*` sibling, such as its audio) into `folder`
+    /// under root `root`. Refuses to overwrite anything there.
+    pub fn move_file(
+        &self,
+        path: &Path,
+        root: usize,
+        folder: &Path,
+    ) -> Result<PathBuf, PresetError> {
+        let dest_dir = self.root(root).join(folder);
+        std::fs::create_dir_all(&dest_dir)?;
+        let Some(stem) = path.file_stem().map(|s| s.to_os_string()) else {
+            return Err(PresetError::Invalid(format!(
+                "{} has no file name",
+                path.display()
+            )));
+        };
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let siblings: Vec<PathBuf> = std::fs::read_dir(parent)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.file_stem() == Some(stem.as_os_str()))
+            .collect();
+        let pairs: Vec<(PathBuf, PathBuf)> = siblings
+            .iter()
+            .filter_map(|src| Some((src.clone(), dest_dir.join(src.file_name()?))))
+            .collect();
+        for (_, dest) in &pairs {
+            if dest.exists() {
+                return Err(PresetError::Invalid(format!(
+                    "{} already exists",
+                    dest.display()
+                )));
+            }
+        }
+        let mut moved = None;
+        for (src, dest) in pairs {
+            std::fs::rename(&src, &dest)?;
+            if src == path {
+                moved = Some(dest);
+            }
+        }
+        moved.ok_or_else(|| PresetError::Invalid(format!("{} not found", path.display())))
+    }
+
+    /// Renames folder `rel` under root `root` to `new_name`, refusing to overwrite.
+    pub fn rename_folder(
+        &self,
+        root: usize,
+        rel: &Path,
+        new_name: &str,
+    ) -> Result<PathBuf, PresetError> {
+        let path = self.root(root).join(rel);
+        let parent = path
+            .parent()
+            .ok_or_else(|| PresetError::Invalid(format!("{} has no parent", path.display())))?;
+        let dest = parent.join(new_name);
+        if dest.exists() {
+            return Err(PresetError::Invalid(format!(
+                "{} already exists",
+                dest.display()
+            )));
+        }
+        std::fs::rename(&path, &dest)?;
+        Ok(dest)
+    }
+
+    /// Deletes an empty folder.
+    pub fn delete_folder(&self, root: usize, rel: &Path) -> Result<(), PresetError> {
+        std::fs::remove_dir(self.root(root).join(rel))?;
+        Ok(())
+    }
+
+    fn root(&self, root: usize) -> &Path {
+        self.roots.get(root).unwrap_or(&self.roots[0])
+    }
 }
 
 fn walk(
@@ -229,8 +312,21 @@ pub fn save(path: &Path, envelope: &PresetEnvelope) -> Result<(), PresetError> {
     Ok(())
 }
 
+/// Deletes a preset, along with any `<uuid>.*` sibling (such as its audio).
 pub fn delete(path: &Path) -> Result<(), PresetError> {
     std::fs::remove_file(path)?;
+    let Some(stem) = path.file_stem() else {
+        return Ok(());
+    };
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(parent)?.flatten() {
+        let sibling = entry.path();
+        if sibling != path && sibling.is_file() && sibling.file_stem() == Some(stem) {
+            let _ = std::fs::remove_file(&sibling);
+        }
+    }
     Ok(())
 }
 
@@ -369,6 +465,43 @@ mod tests {
             2,
             "the pack's copy shows again"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn folders_move_and_delete_with_siblings() {
+        let dir = std::env::temp_dir().join(format!("bg-preset-files-{}", Uuid::new_v4()));
+        let root = dir.join("user");
+        let store = PresetStore::new(vec![root.clone()]);
+        let envelope = PresetEnvelope::new("notebook", 1, "Idea", json!({}));
+        let path = store.new_path(0, Path::new(""), &envelope);
+        save(&path, &envelope).unwrap();
+        let wav = path.with_extension("wav");
+        std::fs::write(&wav, b"audio").unwrap();
+
+        let folder = store.create_folder(0, Path::new("Riffs")).unwrap();
+        assert_eq!(folder, root.join("Riffs"));
+        let moved = store.move_file(&path, 0, Path::new("Riffs")).unwrap();
+        assert_eq!(moved, folder.join(format!("{}.json", envelope.id)));
+        assert!(moved.exists() && moved.with_extension("wav").exists());
+        assert!(!path.exists() && !wav.exists());
+
+        // A move never overwrites.
+        let other = store.create_folder(0, Path::new("Other")).unwrap();
+        std::fs::write(other.join(format!("{}.wav", envelope.id)), b"taken").unwrap();
+        assert!(store.move_file(&moved, 0, Path::new("Other")).is_err());
+        assert!(moved.exists() && moved.with_extension("wav").exists());
+
+        // Deleting the preset deletes its audio too.
+        delete(&moved).unwrap();
+        assert!(!moved.exists() && !moved.with_extension("wav").exists());
+
+        // Folders rename, and only empty ones delete.
+        let renamed = store.rename_folder(0, Path::new("Riffs"), "Ideas").unwrap();
+        assert_eq!(renamed, root.join("Ideas"));
+        assert!(store.delete_folder(0, Path::new("Other")).is_err());
+        store.delete_folder(0, Path::new("Ideas")).unwrap();
+        assert!(!renamed.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

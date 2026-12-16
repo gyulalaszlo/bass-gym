@@ -10,14 +10,16 @@ use bg_core::preset::{PresetSchema, migrate};
 use bg_core::session::{AutoStop, Span, StopCondition, Trigger};
 use bg_core::{Grade, GradeMode, Planner, ScoringThresholds, SessionConfig};
 use bg_dsp::{NoteDetector, NoteDetectorConfig, NoteEvent};
-use bg_exercises::basic_chords::accompaniment::{ChordAccompaniment, SharedChords, lock_chords};
+use bg_exercises::accompaniment::{ChordAccompaniment, ChordChart, SharedChords, lock_chords};
 use bg_exercises::basic_chords::{
-    BasicChords, BasicChordsData, ChordLength, FixedSource, ProgressionKind, resolve_progression,
+    BasicChords, BasicChordsData, ChordLength, FixedSource, KeyboardOptions, ProgressionKind,
+    ProgressionSettings, ScoringOptions, resolve_progression,
 };
 use bg_exercises::timing_session::{
     Accompaniment, AccompanimentScoring, SharedTiming, TimingSession, lock,
 };
 use bg_ui::ExerciseType;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const SR: f32 = 48_000.0;
@@ -102,11 +104,10 @@ fn run_with(
     let progression: Vec<_> = specs.iter().map(|&s| scale.realize(s)).collect();
     let chords = SharedChords::default();
     let acc = ChordAccompaniment::new(
-        progression,
+        ChordChart::uniform(progression, 4.0, 1.0),
         scale,
         harmony::checker("chord_or_scale"),
         "halves".into(),
-        1.0,
         harmony::VoicingStyle {
             jazziness: 0.3,
             ..Default::default()
@@ -345,11 +346,10 @@ fn anticipated_chords_start_their_span_early() {
     let progression: Vec<_> = specs.iter().map(|&s| scale.realize(s)).collect();
     let chords = SharedChords::default();
     let mut acc = ChordAccompaniment::new(
-        progression,
+        ChordChart::uniform(progression, 4.0, 1.0),
         scale,
         harmony::checker("chord_tones"),
         "halves".into(),
-        1.0,
         harmony::VoicingStyle {
             jazziness: 1.0,
             ..Default::default()
@@ -397,6 +397,61 @@ fn anticipated_chords_start_their_span_early() {
     }
 }
 
+/// The v3 preset shape, with the piano settings as seven top-level fields.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct OldV3 {
+    session: SessionConfig,
+    progression: ProgressionSettings,
+    chord_length: ChordLength,
+    comp: String,
+    jazziness: f32,
+    width: f32,
+    center_octave: i8,
+    humanize: f32,
+    piano_volume: f32,
+    release: f32,
+    checker: String,
+    scoring: ScoringOptions,
+    seed: u64,
+    new_seed_each_start: bool,
+    keyboard: KeyboardOptions,
+}
+
+impl Default for OldV3 {
+    fn default() -> Self {
+        let d = BasicChordsData::default();
+        Self {
+            session: d.session,
+            progression: d.progression,
+            chord_length: d.chord_length,
+            comp: d.piano.comp,
+            jazziness: d.piano.jazziness,
+            width: d.piano.width,
+            center_octave: d.piano.center_octave,
+            humanize: d.piano.humanize,
+            piano_volume: d.piano.piano_volume,
+            release: d.piano.release,
+            checker: d.checker,
+            scoring: d.scoring,
+            seed: d.seed,
+            new_seed_each_start: d.new_seed_each_start,
+            keyboard: d.keyboard,
+        }
+    }
+}
+
+#[test]
+fn v3_presets_keep_their_json() {
+    let old = serde_json::to_value(OldV3::default()).unwrap();
+    let d: BasicChordsData = serde_json::from_value(old.clone()).unwrap();
+    let mut expected = old;
+    expected["velocity"] = json!(1.0f32);
+    expected["play_targets"] = json!(false);
+    expected["target_velocity"] = json!(0.8f32);
+    assert_eq!(serde_json::to_value(&d).unwrap(), expected);
+}
+
 #[test]
 fn v1_presets_migrate() {
     let et = BasicChords::default();
@@ -414,7 +469,7 @@ fn v1_presets_migrate() {
     assert_eq!(d.progression.kind, ProgressionKind::Random);
     assert_eq!(d.progression.random_len, 6);
     assert_eq!(d.chord_length, ChordLength::Two);
-    assert!((d.jazziness - 0.35).abs() < 1e-6);
+    assert!((d.piano.jazziness - 0.35).abs() < 1e-6);
     assert_eq!(
         (d.seed, d.checker.as_str(), d.session.tempo),
         (42, "chord_or_scale", 100.0)

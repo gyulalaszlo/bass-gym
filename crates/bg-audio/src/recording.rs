@@ -101,6 +101,29 @@ impl Recording {
     pub fn end_time(&self) -> f64 {
         self.time_of(self.audio.end())
     }
+
+    /// A recording made from an audio clip and logged sounds, for playing something that
+    /// wasn't captured live. `audio` is the clip and the transport time of its first
+    /// sample; `end` is where the playback stops.
+    pub fn from_clip(
+        audio: Option<(SampleBuffer, f64)>,
+        sounds: Vec<LoggedSound>,
+        end: f64,
+    ) -> Recording {
+        let (audio, anchors) = match audio {
+            Some((buffer, time)) => (buffer, vec![Anchor { sample: 0, time }]),
+            None => (SampleBuffer::from_samples(&[], 48_000.0), Vec::new()),
+        };
+        Recording {
+            audio: Arc::new(audio),
+            gaps: Vec::new(),
+            sounds,
+            stop_time: end,
+            latency: 0.0,
+            levels: LevelTrack::default(),
+            anchors,
+        }
+    }
 }
 
 /// Collects a recording while a session runs.
@@ -321,6 +344,22 @@ mod tests {
             })
             .collect();
         assert_eq!(durations, [0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_clip_recording_maps_its_samples_to_transport_time() {
+        let buffer = SampleBuffer::from_samples(&[0.5; 100], SR);
+        let rec = Recording::from_clip(Some((buffer, 10.0)), Vec::new(), 20.0);
+        assert!(rec.has_audio());
+        close(rec.time_of(0), 10.0);
+        close(rec.time_of(50), 10.05);
+        assert_eq!(rec.sample_at(10.05), 50);
+        close(rec.first_time(), 10.0);
+        close(rec.end_time(), 10.1);
+        assert_eq!(rec.stop_time, 20.0);
+
+        let silent = Recording::from_clip(None, Vec::new(), 3.0);
+        assert!(!silent.has_audio());
     }
 
     #[test]

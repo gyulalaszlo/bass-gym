@@ -24,6 +24,46 @@ pub struct PlannedNote {
     pub accent: bool,
 }
 
+/// A note to play with a pitch: a planned note plus its MIDI note.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Target {
+    pub time: f64,
+    pub len: f64,
+    pub accent: bool,
+    pub midi: u8,
+}
+
+/// Targets as planned notes, dropping their pitches.
+pub fn planned(targets: &[Target]) -> Vec<PlannedNote> {
+    targets
+        .iter()
+        .map(|t| PlannedNote {
+            time: t.time,
+            len: t.len,
+            accent: t.accent,
+        })
+        .collect()
+}
+
+/// The note to play at `now`, and the one after it.
+pub fn at(targets: &[Target], now: f64) -> (Option<u8>, Option<u8>) {
+    let i = targets.partition_point(|t| t.time + t.len / 2.0 <= now);
+    (
+        targets.get(i).map(|t| t.midi),
+        targets.get(i + 1).map(|t| t.midi),
+    )
+}
+
+/// How well `played` matches `want`: 1 the note, 0.5 the note in another octave, else 0.
+/// Graded like harmony: Good, Ok, Poor.
+pub fn pitch_score(want: u8, played: i32) -> f32 {
+    match played - want as i32 {
+        0 => 1.0,
+        d if d % 12 == 0 => 0.5,
+        _ => 0.0,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarPlan {
     /// Bar index; negative for count-in bars.

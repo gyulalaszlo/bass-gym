@@ -1,5 +1,6 @@
 mod app;
 mod menu;
+mod notebook;
 mod pages;
 mod presets;
 mod soundfonts;

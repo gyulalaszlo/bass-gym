@@ -268,6 +268,7 @@ Layouts so far:
   `visible` groups and show only when filled.
 - `views/review/view/rows.layout.xml`
 - `views/marker_editor/marker_editor.layout.xml`
+- `views/notebook/editor/editor.layout.xml` (one editor row: chord lane, staff, trim)
 
 The DSL only describes the layout tree. Wiring (props, messages, effects) stays in
 Rust, where the compiler checks it.
@@ -325,3 +326,9 @@ Tier-0 defaults: `button`, the controls and the small helpers in `theme.rs` (`ca
 `section`, `title_label`, `responsive_columns`) use the current tokens when no theme is
 given. That's the only global read left in painting code, by design.
 - The layout DSL (`crates/bg-layout`), piloted on the beat grid.
+- The notebook views (`bg-ui/src/views/notebook/`): `preview` (tier 1), `list` (tier 1),
+  `meta` (tier 1) and `editor` (tier 2, with `layout.rs` / `update.rs` tests and a
+  `kit::Rig` test). The folder browser and tag parsing moved to
+  `views/folder_browser.rs` and `views/tags.rs`.
+- The notebook screen (`bass-gym/src/notebook/`) is a tier-3 program: `model`, `msg`,
+  `update`, `effects`, `sync`, `theme` and `view/`.

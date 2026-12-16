@@ -10,6 +10,9 @@ pub fn notices(p: &props::Notices, theme: &Theme, ui: &mut Ui) {
     if let Some(e) = p.error {
         ui.label(RichText::new(format!("{} {e}", icons::WARNING)).color(theme.error));
     }
+    if let Some(e) = p.notebook_error {
+        ui.label(RichText::new(format!("{} {e}", icons::WARNING)).color(theme.error));
+    }
     if p.no_audio {
         ui.label(
             RichText::new(format!(

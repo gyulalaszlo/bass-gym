@@ -1,13 +1,13 @@
 //! Basic chords' preset data, and the pure functions on it.
 
-use bg_core::harmony::{self, Chord};
+use bg_core::harmony::{self, Chord, ChordChart};
 use bg_core::{BarPlan, Matcher, SessionConfig};
-use bg_ui::views::keyboard::KeyLabels;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use super::accompaniment::preview_targets;
+use crate::accompaniment::{KeyboardOptions, PianoSettings, preview_targets};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgressionKind {
@@ -85,29 +85,20 @@ impl ChordLength {
     }
 }
 
+/// Notebook practice's own settings. Ghost notes are never targets.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct KeyboardOptions {
-    /// The keyboard is shown at all.
-    pub visible: bool,
-    pub keys: u32,
-    pub labels: KeyLabels,
-    /// Outline the next chord shortly before it starts.
-    pub ghost_next: bool,
-    /// Hide chord names, to practise reading the keyboard.
-    pub hide_chord_names: bool,
-    pub show_bass: bool,
+pub struct NotebookSettings {
+    pub entry: Option<Uuid>,
+    /// Grade the pitch against the riff; off means timing only.
+    pub score_pitch: bool,
 }
 
-impl Default for KeyboardOptions {
+impl Default for NotebookSettings {
     fn default() -> Self {
         Self {
-            visible: true,
-            keys: 49,
-            labels: KeyLabels::Octaves,
-            ghost_next: true,
-            hide_chord_names: false,
-            show_bass: true,
+            entry: None,
+            score_pitch: true,
         }
     }
 }
@@ -156,22 +147,16 @@ pub struct BasicChordsData {
     pub session: SessionConfig,
     pub progression: ProgressionSettings,
     pub chord_length: ChordLength,
-    /// Comp pattern id (see `harmony::comp::PATTERNS`).
-    pub comp: String,
-    /// 0 = plain triads … 1 = rich, rootless voicings.
-    pub jazziness: f32,
-    /// Voicing width: 0 = one hand, 1 = two hands, 2 = two hands with octave doublings.
-    pub width: f32,
-    /// Register of the comp, in octaves (4 = around middle C).
-    pub center_octave: i8,
-    /// 0 = machine-exact … 1 = loose timing and dynamics.
-    pub humanize: f32,
-    pub piano_volume: f32,
-    /// Seconds piano notes ring on after their written end (cut by the next attack).
-    pub release: f32,
+    /// How the simulated player comps and sounds. Flattened, so preset JSON keeps its
+    /// top-level `comp`, `jazziness`, … keys.
+    #[serde(flatten)]
+    pub piano: PianoSettings,
     /// Chord-compatibility checker id.
     pub checker: String,
     pub scoring: ScoringOptions,
+    /// Notebook practice's settings (absent in Basic chords' presets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<NotebookSettings>,
     pub seed: u64,
     pub new_seed_each_start: bool,
     pub keyboard: KeyboardOptions,
@@ -183,15 +168,10 @@ impl Default for BasicChordsData {
             session: SessionConfig::default(),
             progression: ProgressionSettings::default(),
             chord_length: ChordLength::One,
-            comp: "halves".into(),
-            jazziness: 0.2,
-            width: 0.0,
-            center_octave: harmony::voicing::CENTER_OCTAVE,
-            humanize: 0.0,
-            piano_volume: 0.7,
-            release: 0.0,
+            piano: PianoSettings::default(),
             checker: "chord_tones".into(),
             scoring: ScoringOptions::default(),
+            notebook: None,
             seed: 1,
             new_seed_each_start: false,
             keyboard: KeyboardOptions::default(),
@@ -211,11 +191,17 @@ impl BasicChordsData {
 
     /// The preview grid's bars and targets for these settings.
     pub fn preview(&self) -> (Vec<BarPlan>, Matcher) {
-        let (scoring, comp) = (&self.scoring, self.comp.as_str());
-        let bars_per_chord = self.chord_length.bars();
+        let scoring = &self.scoring;
+        let progression = resolve_progression(self, self.seed).unwrap_or_default();
+        let chart = ChordChart::uniform(
+            progression,
+            self.session.time_sig.num.max(1) as f32,
+            self.chord_length.bars(),
+        );
+        let comp = self.piano.comp.as_str();
         crate::timing_session::preview_targets(&self.session, scoring.groove, |bar| {
             if scoring.piano {
-                preview_targets(comp, bar, bars_per_chord)
+                preview_targets(comp, bar, &chart)
             } else {
                 Vec::new()
             }
@@ -232,7 +218,7 @@ pub fn resolve_progression(d: &BasicChordsData, seed: u64) -> Result<Vec<Chord>,
             return Ok(harmony::random_progression(
                 &d.session.key,
                 p.random_len.max(1) as usize,
-                d.jazziness,
+                d.piano.jazziness,
                 &mut rng,
             ));
         }
@@ -259,7 +245,7 @@ pub fn resolve_progression(d: &BasicChordsData, seed: u64) -> Result<Vec<Chord>,
     Ok(harmony::resolve(
         &specs,
         &d.session.key,
-        d.jazziness,
+        d.piano.jazziness,
         &mut rng,
     ))
 }

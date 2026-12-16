@@ -6,3 +6,6 @@
 
 # ignore backing tracks
 /samples/*bass*/
+
+# Ignore plan handoffs
+.handoff
